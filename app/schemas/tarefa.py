@@ -12,6 +12,7 @@ class TarefaCriar(BaseModel):
     titulo: str = Field(min_length=1, max_length=200)
     descricao: str | None = Field(default=None, max_length=20000)
     observacao: str | None = Field(default=None, max_length=20000)
+    resultado_entrega: str | None = Field(default=None, max_length=20000)
     status: SituacaoTarefa = SituacaoTarefa.a_fazer
 
 
@@ -20,12 +21,14 @@ class TarefaAtualizar(BaseModel):
     titulo: str | None = Field(default=None, min_length=1, max_length=200)
     descricao: str | None = Field(default=None, max_length=20000)
     observacao: str | None = Field(default=None, max_length=20000)
+    resultado_entrega: str | None = Field(default=None, max_length=20000)
     status: SituacaoTarefa | None = None
 
 
 class TarefaMover(BaseModel):
     status: SituacaoTarefa
     ordem: int = Field(ge=0, le=100000)
+    resultado_entrega: str | None = Field(default=None, max_length=20000)
 
 
 class TarefaSaida(BaseModel):
@@ -36,6 +39,7 @@ class TarefaSaida(BaseModel):
     titulo: str
     descricao: str | None
     observacao: str | None
+    resultado_entrega: str | None
     status: SituacaoTarefa
     ordem: int
     criado_em: datetime

@@ -60,6 +60,20 @@ def test_fluxo_projetos_isolamento_e_mfa():
     assert movida.status_code == 200, movida.text
     assert client.get(f"/api/v1/versoes/{versao_id}", headers=autorizado_1).json()["progresso"] == 75
 
+    concluida = client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={
+        "status": "concluido", "ordem": 0,
+        "resultado_entrega": "  Corrigido o fluxo de agendamento e validada a interface.  ",
+    }, headers=autorizado_1)
+    assert concluida.status_code == 200, concluida.text
+    assert concluida.json()["resultado_entrega"] == "Corrigido o fluxo de agendamento e validada a interface."
+    assert client.get(f"/api/v1/versoes/{versao_id}", headers=autorizado_1).json()["progresso"] == 100
+
+    reaberta = client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={
+        "status": "em_revisao", "ordem": 0,
+    }, headers=autorizado_1)
+    assert reaberta.status_code == 200, reaberta.text
+    assert reaberta.json()["resultado_entrega"] == concluida.json()["resultado_entrega"]
+
     geracao = client.post("/api/v1/auth/mfa/gerar", headers=autorizado_1)
     assert geracao.status_code == 200
     segredo = geracao.json()["segredo_base32"]

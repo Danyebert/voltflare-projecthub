@@ -22,11 +22,12 @@ ProjectHub-FastAPI/
 │   └── services/                 # progresso, MFA e ordenação
 ├── alembic/                      # migrações versionadas
 ├── sql/001_inicial.sql           # SQL para banco novo (alternativa ao Alembic)
+├── sql/002_observacao_tarefas.sql # SQL avulso para bancos já existentes
+├── sql/003_resultado_entrega_tarefas.sql # SQL avulso do relato de conclusão
 ├── tests/
 ├── .env.example
 ├── requirements.txt
-├── vercel.json
-└── pyproject.toml
+└── vercel.json
 ```
 
 ### O que foi preservado
@@ -35,6 +36,8 @@ ProjectHub-FastAPI/
 - Google Authenticator: QR Code, chave Base32, ativação e segundo passo no login.
 - CRUD completo de projetos, versões e tarefas com isolamento por usuário.
 - Kanban com cinco colunas, arrastar/soltar no desktop e seletor de status no celular.
+- Campo **Observação (opcional)** nas tarefas, além da descrição, exibido no card quando preenchido.
+- Relato opcional **O que foi feito** ao concluir uma tarefa; destaque no card concluído e edição posterior.
 - Progresso calculado em tempo real: `0%`, `35%`, `75%`, `100%`.
 - Banco PostgreSQL em português com índices, relacionamentos, RLS, triggers e Alembic.
 
@@ -98,6 +101,43 @@ alembic upgrade head
 
 **Não** execute também o SQL `001_inicial.sql` no mesmo banco, pois ele cria as mesmas tabelas.
 
+### Atualização 0002 — observação das tarefas
+
+O campo `tarefas.observacao` é opcional (`TEXT NULL`) e preserva todas as tarefas existentes.
+
+Se o banco já usa migrações Alembic, execute somente as revisões pendentes:
+
+```bash
+alembic upgrade head
+```
+
+Se as tabelas iniciais foram criadas **manualmente**, e o banco ainda não possui
+`alembic_version`, não execute `alembic upgrade head` diretamente: a revisão
+0001 tentaria recriar as tabelas. Para a alteração de observação, abra o SQL
+Editor do Supabase **correto** (teste ou produção) e execute o conteúdo de
+`sql/002_observacao_tarefas.sql`. Repita nos dois bancos, sempre conferindo
+em qual projeto do Supabase você está trabalhando. O SQL é idempotente.
+
+Num banco gerenciado por Alembic, se o SQL avulso já foi aplicado, a migração
+0002 tolera a coluna existente. Nunca rode `alembic downgrade` em produção:
+a reversão de 0002 apagaria as observações salvas.
+
+### Atualização 0003 — resultado das tarefas concluídas
+
+A coluna `tarefas.resultado_entrega` (`TEXT NULL`) permite registrar o que foi
+efetivamente realizado. O texto não é obrigatório e não é apagado se a tarefa
+voltar a outra coluna; poderá ser atualizado ou removido ao editar a conclusão.
+Ao arrastar/selecionar **Concluído**, o sistema abre um formulário opcional de
+registro, enquanto a edição normal da tarefa oferece o mesmo campo quando a
+coluna selecionada é **Concluído**.
+
+- **Banco que já usa Alembic:** execute `alembic upgrade head` (aplica as revisões pendentes).
+- **Banco criado manualmente pelo SQL Editor:** execute apenas `sql/003_resultado_entrega_tarefas.sql` no projeto Supabase correto. Não rode `alembic upgrade head` sem antes conciliar o histórico de migrações.
+
+Confirme primeiro no Supabase de **TESTE**. Depois de testar a aplicação,
+aplique a mesma mudança no banco de **PRODUÇÃO** antes de publicar o frontend.
+O SQL é idempotente e preserva dados; não execute `downgrade` em produção.
+
 Inicie o sistema:
 
 ```bash
@@ -114,12 +154,13 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 1. Cadastrar usuário e entrar.
 2. Criar projeto e versão `v1.0.0`.
-3. Criar tarefas em diferentes colunas.
+3. Criar tarefas em diferentes colunas, com e sem observação, e editar/remover a observação.
 4. Arrastar cards no desktop, ou alterar o status no seletor do celular.
-5. Verificar percentual do projeto e da versão.
-6. Configurar o Google Authenticator e confirmar o código.
-7. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
-8. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
+5. Mover para **Concluído**, preencher **O que foi feito** e confirmar que aparece no card; editar o registro e reabrir a tarefa para verificar que o texto foi preservado.
+6. Verificar percentual do projeto e da versão.
+7. Configurar o Google Authenticator e confirmar o código.
+8. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
+9. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
 
 ### Testes automatizados
 
@@ -134,7 +175,7 @@ A suíte de integração PostgreSQL incluída no pacote original requer um banco
 Agora basta **um projeto Vercel** para o frontend e a API.
 
 1. Importe o repositório GitHub e selecione a pasta desta aplicação como `Root Directory`, se estiver em um monorepo.
-2. Use o framework **FastAPI** (`pyproject.toml` aponta a entrada `main:app`).
+2. Use o framework **FastAPI** (`main.py` na raiz exporta o objeto `app`; `requirements.txt` declara as dependências).
 3. Configure ambientes separados:
 
    | Variável | Preview / teste | Production |

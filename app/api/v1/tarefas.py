@@ -42,6 +42,8 @@ def criar(entrada: TarefaCriar, usuario: Usuario = Depends(usuario_atual), sessa
     tarefa = Tarefa(**entrada.model_dump(exclude={"titulo"}), titulo=entrada.titulo.strip(), ordem=quantidade)
     if tarefa.observacao is not None:
         tarefa.observacao = tarefa.observacao.strip() or None
+    if tarefa.resultado_entrega is not None:
+        tarefa.resultado_entrega = tarefa.resultado_entrega.strip() or None
     sessao.add(tarefa)
     sessao.commit()
     sessao.refresh(tarefa)
@@ -74,7 +76,7 @@ def atualizar(
     for campo, valor in mudancas.items():
         if campo == "titulo":
             valor = valor.strip()
-        elif campo == "observacao" and valor is not None:
+        elif campo in {"observacao", "resultado_entrega"} and valor is not None:
             valor = valor.strip() or None
         setattr(tarefa, campo, valor)
     sessao.commit()
@@ -90,6 +92,10 @@ def mover_card(
     tarefa = tarefa_do_usuario(sessao, tarefa_id, usuario)
     bloquear_projeto(sessao, tarefa.projeto_id)
     mover(sessao, tarefa, entrada.status, entrada.ordem)
+    # Apenas atualiza o relato quando enviado: outros movimentos não apagam a entrega.
+    if "resultado_entrega" in entrada.model_fields_set:
+        relato = entrada.resultado_entrega
+        tarefa.resultado_entrega = (relato.strip() or None) if relato is not None else None
     sessao.commit()
     sessao.refresh(tarefa)
     return tarefa

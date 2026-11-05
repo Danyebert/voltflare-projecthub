@@ -117,6 +117,7 @@ function renderBoard() {
         <button class="task-title" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.titulo)}</button>
         ${t.descricao ? `<p class="task-desc">${esc(t.descricao)}</p>` : ''}
         ${t.observacao ? `<p class="task-note"><strong>Obs.</strong> ${esc(t.observacao)}</p>` : ''}
+        ${t.status === 'concluido' && t.resultado_entrega ? `<div class="task-delivery"><strong>✓ O que foi feito</strong><p>${esc(t.resultado_entrega)}</p></div>` : ''}
         <div class="task-foot"><span class="tag ${t.versao_id ? 'version-tag' : 'version-none'}"${versionStyle(t.versao_id)}>${esc(tag)}</span><select data-move-task="${esc(t.id)}" aria-label="Mover ${esc(t.titulo)} para outra coluna" title="Mudar coluna">${columns.map(c => `<option value="${c.id}" ${c.id === t.status ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
       </article>`;
     }).join('');
@@ -161,7 +162,22 @@ function renderModal() {
   const { type, item, status } = state.modal;
   if (type === 'project') return modalShell(item ? 'Editar projeto' : 'Novo projeto', 'Informações principais do seu projeto.', `<form class="form" id="form-project"><label>Nome do projeto<input class="field" name="nome" value="${esc(item?.nome || '')}" required maxlength="150" placeholder="Ex.: Portal do Cliente"></label><label>Descrição<textarea class="field" name="descricao" placeholder="Objetivo do projeto...">${esc(item?.descricao || '')}</textarea></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-project">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar projeto →</button></div></form>`);
   if (type === 'version') return modalShell(item ? 'Editar versão' : 'Nova versão', 'Planeje o próximo lançamento.', `<form class="form" id="form-version"><label>Tag da versão<input class="field" name="tag_versao" value="${esc(item?.tag_versao || '')}" required maxlength="50" placeholder="Ex.: v1.0.0"></label><label>Situação<select class="field" name="status">${Object.entries(versionStatuses).map(([key,label]) => `<option value="${key}" ${item?.status === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Data de lançamento (opcional)<input class="field" type="date" name="data_lancamento" value="${esc(item?.data_lancamento || '')}"></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-version">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar versão →</button></div></form>`);
-  if (type === 'task') return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task"><label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label><label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label><label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label><div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${(item?.status || status) === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
+  if (type === 'task') {
+    const statusAtual = item?.status || status;
+    return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task">
+      <label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label>
+      <label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label>
+      <label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label>
+      <div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${statusAtual === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div>
+      <label class="completion-field" ${statusAtual === 'concluido' ? '' : 'hidden'}>✓ O que foi feito (opcional)<textarea class="field" name="resultado_entrega" maxlength="20000" placeholder="Descreva o que foi entregue, corrigido ou implementado...">${esc(item?.resultado_entrega || '')}</textarea><span class="field-hint">Este relato aparecerá no card quando a tarefa estiver concluída.</span></label>
+      <div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
+  }
+  if (type === 'completion') return modalShell('Concluir tarefa', 'Registre o que foi realizado para consultar depois no card.', `<form class="form" id="form-completion">
+    <p class="completion-task-name">${esc(item.titulo)}</p>
+    <label>O que foi feito? (opcional)<textarea class="field" name="resultado_entrega" maxlength="20000" rows="5" placeholder="Ex.: Corrigido o layout mobile, ajustados os formulários e realizados os testes...">${esc(item.resultado_entrega || '')}</textarea></label>
+    <p class="form-note">O texto ficará em destaque no card concluído. Você poderá editá-lo depois.</p>
+    <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">✓ Concluir tarefa</button></div>
+  </form>`);
   if (type === 'mfa') {
     if (state.user.mfa_ativado) return modalShell('Autenticação em duas etapas', 'Proteção de acesso.', '<div class="mfa-intro">✓ O Google Authenticator está ativado na sua conta. Cada novo login solicitará um código temporário.</div>');
     if (!state.mfaQr) return modalShell('Ativar Google Authenticator', 'Uma camada adicional de segurança.', '<div class="mfa-intro">Escaneie um QR Code no aplicativo Google Authenticator e confirme um código de seis dígitos para ativar o segundo fator.</div><button class="btn btn-primary btn-block" data-action="generate-mfa">Gerar QR Code →</button>');
@@ -201,14 +217,19 @@ async function execute(action) {
     if (error.status === 401) { state.user=null; state.modal=null; render(); }
   } finally { state.busy=false; }
 }
-function openModal(type, item=null, status='a_fazer') {
-  state.modal = { type, item, status }; state.mfaQr=null; state.mfaSecret=''; render();
+function openModal(type, item=null, status='a_fazer', order=100000) {
+  state.modal = { type, item, status, order }; state.mfaQr=null; state.mfaSecret=''; render();
 }
 async function mutation(path, method, data) {
   await request(path,method,data); state.modal=null;
   await loadWorkspace(); notify('Alterações salvas com sucesso.',true);
 }
 async function moveTask(id, status, order) {
+  const task = state.tasks.find(t => t.id === id);
+  if (task && task.status !== 'concluido' && status === 'concluido') {
+    openModal('completion', task, status, order);
+    return;
+  }
   await execute(async () => {
     await request(`/api/v1/tarefas/${id}/mover`,'PATCH',{status,ordem:order});
     await loadWorkspace();
@@ -260,6 +281,11 @@ root.addEventListener('click', event => {
 root.addEventListener('change', event => {
   const element=event.target;
   if (element.id === 'filtro-versao') {state.filter=element.value;render();return;}
+  if (element.matches('#form-task select[name="status"]')) {
+    const field = element.form.querySelector('.completion-field');
+    if (field) field.hidden = element.value !== 'concluido';
+    return;
+  }
   if (element.matches('[data-move-task]')) moveTask(element.dataset.moveTask,element.value,100000);
 });
 root.addEventListener('submit', event => {
@@ -296,8 +322,19 @@ root.addEventListener('submit', event => {
       return mutation(item?`/api/v1/tarefas/${item.id}`:'/api/v1/tarefas',item?'PATCH':'POST',{
         ...(item?{}:{projeto_id:state.projectId}),titulo:values.titulo,descricao:values.descricao||null,
         observacao:values.observacao.trim()||null,
+        ...(values.status === 'concluido' ? {resultado_entrega:values.resultado_entrega.trim()||null} : {}),
         status:values.status,versao_id:values.versao_id||null,
       });
+    }
+    if (form.id==='form-completion') {
+      const {item, status, order} = state.modal;
+      await request(`/api/v1/tarefas/${item.id}/mover`, 'PATCH', {
+        status, ordem:order, resultado_entrega:values.resultado_entrega.trim()||null,
+      });
+      state.modal=null;
+      await loadWorkspace();
+      notify('Tarefa concluída e resultado registrado.',true);
+      return;
     }
     if (form.id==='form-enable-mfa') {
       state.user=await request('/api/v1/auth/mfa/ativar','POST',{codigo:values.codigo});

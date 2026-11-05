@@ -1,0 +1,482 @@
+From ec31e3d1a1374a9890726ef0ac09081ed33cbdfb Mon Sep 17 00:00:00 2001
+From: ProjectHub Patch <patch@local.invalid>
+Date: Thu, 5 Nov 2026 17:34:44 -0300
+Subject: [PATCH] feat: registrar resultado ao concluir tarefas no Kanban
+
+---
+ README.md                                     | 57 +++++++++--
+ .../0003_resultado_entrega_tarefas.py         | 24 +++++
+ app/api/v1/tarefas.py                         |  8 +-
+ app/models/tarefa.py                          |  1 +
+ app/schemas/tarefa.py                         |  4 +
+ app/static/app.css                            |  8 ++
+ app/static/app.js                             | 43 ++++++++-
+ sql/003_resultado_entrega_tarefas.sql         |  9 ++
+ tests/test_api_postgres.py                    | 14 +++
+ tests/test_resultado_entrega.py               | 95 +++++++++++++++++++
+ 10 files changed, 251 insertions(+), 12 deletions(-)
+ create mode 100644 alembic/versions/0003_resultado_entrega_tarefas.py
+ create mode 100644 sql/003_resultado_entrega_tarefas.sql
+ create mode 100644 tests/test_resultado_entrega.py
+
+diff --git a/README.md b/README.md
+index 09f459e..a1fa8f3 100644
+--- a/README.md
++++ b/README.md
+@@ -22,11 +22,12 @@ ProjectHub-FastAPI/
+ │   └── services/                 # progresso, MFA e ordenação
+ ├── alembic/                      # migrações versionadas
+ ├── sql/001_inicial.sql           # SQL para banco novo (alternativa ao Alembic)
++├── sql/002_observacao_tarefas.sql # SQL avulso para bancos já existentes
++├── sql/003_resultado_entrega_tarefas.sql # SQL avulso do relato de conclusão
+ ├── tests/
+ ├── .env.example
+ ├── requirements.txt
+-├── vercel.json
+-└── pyproject.toml
++└── vercel.json
+ ```
+ 
+ ### O que foi preservado
+@@ -35,6 +36,8 @@ ProjectHub-FastAPI/
+ - Google Authenticator: QR Code, chave Base32, ativação e segundo passo no login.
+ - CRUD completo de projetos, versões e tarefas com isolamento por usuário.
+ - Kanban com cinco colunas, arrastar/soltar no desktop e seletor de status no celular.
++- Campo **Observação (opcional)** nas tarefas, além da descrição, exibido no card quando preenchido.
++- Relato opcional **O que foi feito** ao concluir uma tarefa; destaque no card concluído e edição posterior.
+ - Progresso calculado em tempo real: `0%`, `35%`, `75%`, `100%`.
+ - Banco PostgreSQL em português com índices, relacionamentos, RLS, triggers e Alembic.
+ 
+@@ -98,6 +101,43 @@ alembic upgrade head
+ 
+ **Não** execute também o SQL `001_inicial.sql` no mesmo banco, pois ele cria as mesmas tabelas.
+ 
++### Atualização 0002 — observação das tarefas
++
++O campo `tarefas.observacao` é opcional (`TEXT NULL`) e preserva todas as tarefas existentes.
++
++Se o banco já usa migrações Alembic, execute somente as revisões pendentes:
++
++```bash
++alembic upgrade head
++```
++
++Se as tabelas iniciais foram criadas **manualmente**, e o banco ainda não possui
++`alembic_version`, não execute `alembic upgrade head` diretamente: a revisão
++0001 tentaria recriar as tabelas. Para a alteração de observação, abra o SQL
++Editor do Supabase **correto** (teste ou produção) e execute o conteúdo de
++`sql/002_observacao_tarefas.sql`. Repita nos dois bancos, sempre conferindo
++em qual projeto do Supabase você está trabalhando. O SQL é idempotente.
++
++Num banco gerenciado por Alembic, se o SQL avulso já foi aplicado, a migração
++0002 tolera a coluna existente. Nunca rode `alembic downgrade` em produção:
++a reversão de 0002 apagaria as observações salvas.
++
++### Atualização 0003 — resultado das tarefas concluídas
++
++A coluna `tarefas.resultado_entrega` (`TEXT NULL`) permite registrar o que foi
++efetivamente realizado. O texto não é obrigatório e não é apagado se a tarefa
++voltar a outra coluna; poderá ser atualizado ou removido ao editar a conclusão.
++Ao arrastar/selecionar **Concluído**, o sistema abre um formulário opcional de
++registro, enquanto a edição normal da tarefa oferece o mesmo campo quando a
++coluna selecionada é **Concluído**.
++
++- **Banco que já usa Alembic:** execute `alembic upgrade head` (aplica as revisões pendentes).
++- **Banco criado manualmente pelo SQL Editor:** execute apenas `sql/003_resultado_entrega_tarefas.sql` no projeto Supabase correto. Não rode `alembic upgrade head` sem antes conciliar o histórico de migrações.
++
++Confirme primeiro no Supabase de **TESTE**. Depois de testar a aplicação,
++aplique a mesma mudança no banco de **PRODUÇÃO** antes de publicar o frontend.
++O SQL é idempotente e preserva dados; não execute `downgrade` em produção.
++
+ Inicie o sistema:
+ 
+ ```bash
+@@ -114,12 +154,13 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
+ 
+ 1. Cadastrar usuário e entrar.
+ 2. Criar projeto e versão `v1.0.0`.
+-3. Criar tarefas em diferentes colunas.
++3. Criar tarefas em diferentes colunas, com e sem observação, e editar/remover a observação.
+ 4. Arrastar cards no desktop, ou alterar o status no seletor do celular.
+-5. Verificar percentual do projeto e da versão.
+-6. Configurar o Google Authenticator e confirmar o código.
+-7. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
+-8. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
++5. Mover para **Concluído**, preencher **O que foi feito** e confirmar que aparece no card; editar o registro e reabrir a tarefa para verificar que o texto foi preservado.
++6. Verificar percentual do projeto e da versão.
++7. Configurar o Google Authenticator e confirmar o código.
++8. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
++9. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
+ 
+ ### Testes automatizados
+ 
+@@ -134,7 +175,7 @@ A suíte de integração PostgreSQL incluída no pacote original requer um banco
+ Agora basta **um projeto Vercel** para o frontend e a API.
+ 
+ 1. Importe o repositório GitHub e selecione a pasta desta aplicação como `Root Directory`, se estiver em um monorepo.
+-2. Use o framework **FastAPI** (`pyproject.toml` aponta a entrada `main:app`).
++2. Use o framework **FastAPI** (`main.py` na raiz exporta o objeto `app`; `requirements.txt` declara as dependências).
+ 3. Configure ambientes separados:
+ 
+    | Variável | Preview / teste | Production |
+diff --git a/alembic/versions/0003_resultado_entrega_tarefas.py b/alembic/versions/0003_resultado_entrega_tarefas.py
+new file mode 100644
+index 0000000..1ec3736
+--- /dev/null
++++ b/alembic/versions/0003_resultado_entrega_tarefas.py
+@@ -0,0 +1,24 @@
++"""Registra o que foi feito na conclusão de cada tarefa.
++
++Revision ID: 0003
++Revises: 0002
++"""
++
++from alembic import op
++
++
++revision = "0003"
++down_revision = "0002"
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    # Permite aplicar 0003 após o SQL avulso, preservando tarefas existentes.
++    op.execute("ALTER TABLE tarefas ADD COLUMN IF NOT EXISTS resultado_entrega TEXT")
++    op.execute("COMMENT ON COLUMN tarefas.resultado_entrega IS 'Resumo opcional do que foi realizado na conclusão da tarefa'")
++
++
++def downgrade():
++    # Atenção: a reversão remove os relatos já registrados.
++    op.drop_column("tarefas", "resultado_entrega")
+diff --git a/app/api/v1/tarefas.py b/app/api/v1/tarefas.py
+index 431bf85..9a18710 100644
+--- a/app/api/v1/tarefas.py
++++ b/app/api/v1/tarefas.py
+@@ -42,6 +42,8 @@ def criar(entrada: TarefaCriar, usuario: Usuario = Depends(usuario_atual), sessa
+     tarefa = Tarefa(**entrada.model_dump(exclude={"titulo"}), titulo=entrada.titulo.strip(), ordem=quantidade)
+     if tarefa.observacao is not None:
+         tarefa.observacao = tarefa.observacao.strip() or None
++    if tarefa.resultado_entrega is not None:
++        tarefa.resultado_entrega = tarefa.resultado_entrega.strip() or None
+     sessao.add(tarefa)
+     sessao.commit()
+     sessao.refresh(tarefa)
+@@ -74,7 +76,7 @@ def atualizar(
+     for campo, valor in mudancas.items():
+         if campo == "titulo":
+             valor = valor.strip()
+-        elif campo == "observacao" and valor is not None:
++        elif campo in {"observacao", "resultado_entrega"} and valor is not None:
+             valor = valor.strip() or None
+         setattr(tarefa, campo, valor)
+     sessao.commit()
+@@ -90,6 +92,10 @@ def mover_card(
+     tarefa = tarefa_do_usuario(sessao, tarefa_id, usuario)
+     bloquear_projeto(sessao, tarefa.projeto_id)
+     mover(sessao, tarefa, entrada.status, entrada.ordem)
++    # Apenas atualiza o relato quando enviado: outros movimentos não apagam a entrega.
++    if "resultado_entrega" in entrada.model_fields_set:
++        relato = entrada.resultado_entrega
++        tarefa.resultado_entrega = (relato.strip() or None) if relato is not None else None
+     sessao.commit()
+     sessao.refresh(tarefa)
+     return tarefa
+diff --git a/app/models/tarefa.py b/app/models/tarefa.py
+index 5f07cf6..c36a6f5 100644
+--- a/app/models/tarefa.py
++++ b/app/models/tarefa.py
+@@ -34,6 +34,7 @@ class Tarefa(Base):
+     titulo: Mapped[str] = mapped_column(String(200), nullable=False)
+     descricao: Mapped[str | None] = mapped_column(Text)
+     observacao: Mapped[str | None] = mapped_column(Text, nullable=True)
++    resultado_entrega: Mapped[str | None] = mapped_column(Text, nullable=True)
+     status: Mapped[SituacaoTarefa] = mapped_column(
+         Enum(SituacaoTarefa, name="situacao_tarefa", values_callable=lambda cls: [i.value for i in cls], create_type=False),
+         default=SituacaoTarefa.a_fazer, nullable=False,
+diff --git a/app/schemas/tarefa.py b/app/schemas/tarefa.py
+index cfc2c8e..1dfe9b7 100644
+--- a/app/schemas/tarefa.py
++++ b/app/schemas/tarefa.py
+@@ -12,6 +12,7 @@ class TarefaCriar(BaseModel):
+     titulo: str = Field(min_length=1, max_length=200)
+     descricao: str | None = Field(default=None, max_length=20000)
+     observacao: str | None = Field(default=None, max_length=20000)
++    resultado_entrega: str | None = Field(default=None, max_length=20000)
+     status: SituacaoTarefa = SituacaoTarefa.a_fazer
+ 
+ 
+@@ -20,12 +21,14 @@ class TarefaAtualizar(BaseModel):
+     titulo: str | None = Field(default=None, min_length=1, max_length=200)
+     descricao: str | None = Field(default=None, max_length=20000)
+     observacao: str | None = Field(default=None, max_length=20000)
++    resultado_entrega: str | None = Field(default=None, max_length=20000)
+     status: SituacaoTarefa | None = None
+ 
+ 
+ class TarefaMover(BaseModel):
+     status: SituacaoTarefa
+     ordem: int = Field(ge=0, le=100000)
++    resultado_entrega: str | None = Field(default=None, max_length=20000)
+ 
+ 
+ class TarefaSaida(BaseModel):
+@@ -36,6 +39,7 @@ class TarefaSaida(BaseModel):
+     titulo: str
+     descricao: str | None
+     observacao: str | None
++    resultado_entrega: str | None
+     status: SituacaoTarefa
+     ordem: int
+     criado_em: datetime
+diff --git a/app/static/app.css b/app/static/app.css
+index 4d1c52e..dcee3db 100644
+--- a/app/static/app.css
++++ b/app/static/app.css
+@@ -7,6 +7,14 @@
+ /* Application shell */
+ .shell{min-height:100vh;display:grid;grid-template-columns:247px minmax(0,1fr)}.sidebar{height:100vh;position:sticky;top:0;background:#111a2c;border-right:1px solid #29384e;padding:28px 15px 18px;display:flex;flex-direction:column;overflow-y:auto}.sidebar .brand{margin:0 11px 42px}.sidebar-label{font-size:10px;font-weight:850;color:#7d8eaa;letter-spacing:.13em;margin:14px 11px 12px}.sidebar-title{display:flex;align-items:center;justify-content:space-between;margin-top:26px}.side-link,.project-option{border:0;width:100%;min-height:41px;border-radius:9px;display:flex;align-items:center;gap:11px;padding:11px;text-align:left;color:#a6b6d0;background:transparent;font-size:12px;font-weight:700}.side-link.selected,.project-option.selected{background:#254047;color:#c8fff0}.side-link:hover,.project-option:hover{background:#24344b;color:white}.project-option{font-weight:600}.project-option>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.project-option small{margin-left:auto;color:#8fa2bd}.project-dot{height:9px;width:9px;border-radius:3px;background:var(--mint);flex-shrink:0}.sidebar-bottom{margin-top:auto;padding-top:21px}.sidebar-user{border-top:1px solid #2c3b50;padding-top:18px;display:flex;align-items:center;gap:10px}.avatar{width:35px;height:35px;border-radius:10px;background:linear-gradient(135deg,#7d83df,#63b8c3);display:grid;place-items:center;font-size:14px;font-weight:850;flex-shrink:0}.sidebar-user .user-identity{min-width:0;flex:1}.sidebar-user strong,.sidebar-user small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sidebar-user strong{font-size:11px}.sidebar-user small{font-size:10px;color:#8394ad;margin-top:3px}.main{min-width:0}.topbar{height:73px;border-bottom:1px solid #28364c;padding:0 clamp(21px,3vw,48px);display:flex;align-items:center;justify-content:space-between}.breadcrumb{font-size:12px;color:#92a2ba}.breadcrumb strong{color:#e3ebf9}.top-right{display:flex;align-items:center;gap:15px;color:#8395b1;font-size:11px}.content{padding:32px clamp(21px,3vw,48px) 55px;max-width:1800px;margin:auto}.page-title{display:flex;justify-content:space-between;align-items:center;gap:20px}.page-title h1{font-size:clamp(24px,2.2vw,32px);letter-spacing:-1px;margin:10px 0;font-weight:850}.page-title p{color:var(--muted);font-size:12px;line-height:1.6}.title-actions{display:flex;gap:10px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;margin-top:30px}.metric{background:#162137;border:1px solid #2b3b52;border-radius:13px;padding:19px 20px;min-height:151px}.metric.primary{background:linear-gradient(130deg,#173e47,#1b3449);border-color:#2b6670}.metric-head{display:flex;justify-content:space-between;align-items:center;color:#9facc4;font-size:10px;letter-spacing:.05em;font-weight:800}.metric-icon{width:30px;height:30px;display:grid;place-items:center;border-radius:9px;background:#2b5361;color:var(--mint);font-size:16px}.metric-number{font-size:37px;font-weight:850;letter-spacing:-1.6px;margin:6px 0}.metric-number small{font-size:19px;color:#a8efd8}.metric-foot{font-size:10px;color:#8b9bb5;margin-top:14px}.metric .track{height:5px}.tabs{margin-top:30px;border-bottom:1px solid #334157;display:flex;gap:22px}.tab{background:none;border:0;border-bottom:2px solid transparent;color:#8a9cba;padding:12px 4px 15px;font-weight:750;font-size:12px}.tab.active{color:#c9fff0;border-color:var(--mint)}.toolbar{margin-top:27px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:18px}.toolbar h2{font-size:18px;font-weight:850;letter-spacing:-.4px}.toolbar p{font-size:11px;color:#8b9cb7;margin-top:6px}.filter{min-height:40px;background:#1a283d;color:#dce8f9;border:1px solid #35465f;border-radius:9px;padding:0 12px;min-width:175px;font-size:12px}.summary{display:flex;gap:17px;flex-wrap:wrap;margin-bottom:16px;font-size:11px;color:#91a2bd}.summary b{color:#e0edfb}.board-scroll{overflow-x:auto;padding-bottom:22px}.board{display:grid;grid-template-columns:repeat(5,minmax(235px,1fr));gap:12px;min-width:1215px}.column{background:#121c2e;border:1px solid #2b384f;border-radius:12px;min-height:390px}.column-head{padding:13px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #2a3950;font-size:12px;font-weight:750}.status-dot{width:8px;height:8px;border-radius:50%;background:var(--dot);flex-shrink:0}.count{padding:4px 7px;background:#2b384e;color:#a4b5d0;border-radius:6px;font-size:10px}.column-head .icon-btn{margin-left:auto}.cards{display:grid;align-content:start;gap:10px;padding:12px}.task{background:#1b2940;border:1px solid #35445b;border-radius:10px;padding:12px;box-shadow:0 5px 14px #0002;cursor:grab}.task:hover{border-color:#5a728d}.task:active{cursor:grabbing}.task-header{display:flex;align-items:center;justify-content:space-between;color:#7d91b0;font-size:12px;margin-bottom:7px}.task-title{font-size:12px;line-height:1.6;font-weight:750;overflow-wrap:anywhere;text-align:left;border:0;background:none;color:#edf3ff;padding:0}.task-desc{font-size:10px;line-height:1.6;color:#92a3bd;margin-top:7px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.task-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:15px}.tag{font-size:9px;font-weight:750;background:#3b3559;color:#cabaff;border-radius:6px;padding:5px 7px}.task select{border:1px solid #3e4b65;color:#b8cbe6;background:#27364f;border-radius:6px;padding:5px;font-size:9px;max-width:112px}.add-card{background:transparent;border:0;text-align:left;padding:12px 7px;color:#8e9eb9;font-size:11px;border-radius:7px}.add-card:hover{background:#293a51;color:white}.empty-column{border:1px dashed #35455e;color:#7486a4;border-radius:8px;font-size:11px;text-align:center;padding:28px 9px;line-height:1.5}.foot-note{color:#71839c;font-size:10px;margin-top:23px;line-height:1.5}.version-list{display:grid;gap:10px}.version-row{display:flex;align-items:center;gap:15px;background:#172238;border:1px solid #31435b;border-radius:12px;padding:18px}.version-icon{background:#283a5f;border-radius:10px;padding:12px;color:#b0bdff}.version-name{display:grid;gap:6px;min-width:128px}.version-name strong{font-size:14px}.version-name small{font-size:10px;color:#90a2bd}.version-progress{margin-left:auto;width:22%;min-width:130px}.version-progress>div:first-child{display:flex;justify-content:space-between;font-size:10px;color:#a2b1c8;margin-bottom:8px}.version-row .btn{min-height:34px;padding:7px 10px}.welcome{min-height:58vh;max-width:600px;margin:7vh auto;text-align:center;border:1px solid #355064;border-radius:20px;padding:65px 35px;background:radial-gradient(circle at top,#1c3f4a,#152237 80%);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:22px}.welcome .big-icon{font-size:37px;color:var(--mint)}.welcome h1{font-size:28px;letter-spacing:-.8px}.welcome p{max-width:420px;color:var(--muted);font-size:13px;line-height:1.7}.mobile-projects{display:none}
+ .task-note{font-size:10px;line-height:1.6;color:#c0cddd;margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.task-note strong{color:var(--mint)}
++/* Entrega concluída: destaque visual dentro do próprio card. */
++.task-delivery{min-width:0;margin-top:11px;padding:10px;border:1px solid #387d69;border-radius:9px;background:#193b38}
++.task-delivery strong{display:block;color:#a8f9d9;font-size:10px;letter-spacing:.01em}
++.task-delivery p{margin-top:6px;color:#d0f4e9;line-height:1.55;font-size:10px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}
++.completion-field{padding:13px;border:1px solid #377d6a;border-radius:11px;background:#1b3939}
++.completion-field[hidden]{display:none}
++.field-hint{font-size:10px;color:#a7c6be;font-weight:400}
++.completion-task-name{padding:13px 15px;background:#22364b;border:1px solid #39526a;border-radius:9px;font-weight:800;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+ /* Kanban: conteúdo extenso nunca aumenta a largura de uma coluna. */
+ .board>.column{min-width:0;max-width:100%;overflow:hidden;transition:border-color .18s,background .18s,box-shadow .18s}
+ .cards{grid-template-columns:minmax(0,1fr);min-width:0}
+diff --git a/app/static/app.js b/app/static/app.js
+index 875e80b..a471f5b 100644
+--- a/app/static/app.js
++++ b/app/static/app.js
+@@ -117,6 +117,7 @@ function renderBoard() {
+         <button class="task-title" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.titulo)}</button>
+         ${t.descricao ? `<p class="task-desc">${esc(t.descricao)}</p>` : ''}
+         ${t.observacao ? `<p class="task-note"><strong>Obs.</strong> ${esc(t.observacao)}</p>` : ''}
++        ${t.status === 'concluido' && t.resultado_entrega ? `<div class="task-delivery"><strong>✓ O que foi feito</strong><p>${esc(t.resultado_entrega)}</p></div>` : ''}
+         <div class="task-foot"><span class="tag ${t.versao_id ? 'version-tag' : 'version-none'}"${versionStyle(t.versao_id)}>${esc(tag)}</span><select data-move-task="${esc(t.id)}" aria-label="Mover ${esc(t.titulo)} para outra coluna" title="Mudar coluna">${columns.map(c => `<option value="${c.id}" ${c.id === t.status ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
+       </article>`;
+     }).join('');
+@@ -161,7 +162,22 @@ function renderModal() {
+   const { type, item, status } = state.modal;
+   if (type === 'project') return modalShell(item ? 'Editar projeto' : 'Novo projeto', 'Informações principais do seu projeto.', `<form class="form" id="form-project"><label>Nome do projeto<input class="field" name="nome" value="${esc(item?.nome || '')}" required maxlength="150" placeholder="Ex.: Portal do Cliente"></label><label>Descrição<textarea class="field" name="descricao" placeholder="Objetivo do projeto...">${esc(item?.descricao || '')}</textarea></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-project">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar projeto →</button></div></form>`);
+   if (type === 'version') return modalShell(item ? 'Editar versão' : 'Nova versão', 'Planeje o próximo lançamento.', `<form class="form" id="form-version"><label>Tag da versão<input class="field" name="tag_versao" value="${esc(item?.tag_versao || '')}" required maxlength="50" placeholder="Ex.: v1.0.0"></label><label>Situação<select class="field" name="status">${Object.entries(versionStatuses).map(([key,label]) => `<option value="${key}" ${item?.status === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Data de lançamento (opcional)<input class="field" type="date" name="data_lancamento" value="${esc(item?.data_lancamento || '')}"></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-version">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar versão →</button></div></form>`);
+-  if (type === 'task') return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task"><label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label><label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label><label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label><div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${(item?.status || status) === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
++  if (type === 'task') {
++    const statusAtual = item?.status || status;
++    return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task">
++      <label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label>
++      <label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label>
++      <label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label>
++      <div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${statusAtual === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div>
++      <label class="completion-field" ${statusAtual === 'concluido' ? '' : 'hidden'}>✓ O que foi feito (opcional)<textarea class="field" name="resultado_entrega" maxlength="20000" placeholder="Descreva o que foi entregue, corrigido ou implementado...">${esc(item?.resultado_entrega || '')}</textarea><span class="field-hint">Este relato aparecerá no card quando a tarefa estiver concluída.</span></label>
++      <div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
++  }
++  if (type === 'completion') return modalShell('Concluir tarefa', 'Registre o que foi realizado para consultar depois no card.', `<form class="form" id="form-completion">
++    <p class="completion-task-name">${esc(item.titulo)}</p>
++    <label>O que foi feito? (opcional)<textarea class="field" name="resultado_entrega" maxlength="20000" rows="5" placeholder="Ex.: Corrigido o layout mobile, ajustados os formulários e realizados os testes...">${esc(item.resultado_entrega || '')}</textarea></label>
++    <p class="form-note">O texto ficará em destaque no card concluído. Você poderá editá-lo depois.</p>
++    <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Cancelar</button><button class="btn btn-primary" type="submit">✓ Concluir tarefa</button></div>
++  </form>`);
+   if (type === 'mfa') {
+     if (state.user.mfa_ativado) return modalShell('Autenticação em duas etapas', 'Proteção de acesso.', '<div class="mfa-intro">✓ O Google Authenticator está ativado na sua conta. Cada novo login solicitará um código temporário.</div>');
+     if (!state.mfaQr) return modalShell('Ativar Google Authenticator', 'Uma camada adicional de segurança.', '<div class="mfa-intro">Escaneie um QR Code no aplicativo Google Authenticator e confirme um código de seis dígitos para ativar o segundo fator.</div><button class="btn btn-primary btn-block" data-action="generate-mfa">Gerar QR Code →</button>');
+@@ -201,14 +217,19 @@ async function execute(action) {
+     if (error.status === 401) { state.user=null; state.modal=null; render(); }
+   } finally { state.busy=false; }
+ }
+-function openModal(type, item=null, status='a_fazer') {
+-  state.modal = { type, item, status }; state.mfaQr=null; state.mfaSecret=''; render();
++function openModal(type, item=null, status='a_fazer', order=100000) {
++  state.modal = { type, item, status, order }; state.mfaQr=null; state.mfaSecret=''; render();
+ }
+ async function mutation(path, method, data) {
+   await request(path,method,data); state.modal=null;
+   await loadWorkspace(); notify('Alterações salvas com sucesso.',true);
+ }
+ async function moveTask(id, status, order) {
++  const task = state.tasks.find(t => t.id === id);
++  if (task && task.status !== 'concluido' && status === 'concluido') {
++    openModal('completion', task, status, order);
++    return;
++  }
+   await execute(async () => {
+     await request(`/api/v1/tarefas/${id}/mover`,'PATCH',{status,ordem:order});
+     await loadWorkspace();
+@@ -260,6 +281,11 @@ root.addEventListener('click', event => {
+ root.addEventListener('change', event => {
+   const element=event.target;
+   if (element.id === 'filtro-versao') {state.filter=element.value;render();return;}
++  if (element.matches('#form-task select[name="status"]')) {
++    const field = element.form.querySelector('.completion-field');
++    if (field) field.hidden = element.value !== 'concluido';
++    return;
++  }
+   if (element.matches('[data-move-task]')) moveTask(element.dataset.moveTask,element.value,100000);
+ });
+ root.addEventListener('submit', event => {
+@@ -296,9 +322,20 @@ root.addEventListener('submit', event => {
+       return mutation(item?`/api/v1/tarefas/${item.id}`:'/api/v1/tarefas',item?'PATCH':'POST',{
+         ...(item?{}:{projeto_id:state.projectId}),titulo:values.titulo,descricao:values.descricao||null,
+         observacao:values.observacao.trim()||null,
++        ...(values.status === 'concluido' ? {resultado_entrega:values.resultado_entrega.trim()||null} : {}),
+         status:values.status,versao_id:values.versao_id||null,
+       });
+     }
++    if (form.id==='form-completion') {
++      const {item, status, order} = state.modal;
++      await request(`/api/v1/tarefas/${item.id}/mover`, 'PATCH', {
++        status, ordem:order, resultado_entrega:values.resultado_entrega.trim()||null,
++      });
++      state.modal=null;
++      await loadWorkspace();
++      notify('Tarefa concluída e resultado registrado.',true);
++      return;
++    }
+     if (form.id==='form-enable-mfa') {
+       state.user=await request('/api/v1/auth/mfa/ativar','POST',{codigo:values.codigo});
+       state.modal=null;state.mfaQr=null;render();notify('Google Authenticator ativado!',true);
+diff --git a/sql/003_resultado_entrega_tarefas.sql b/sql/003_resultado_entrega_tarefas.sql
+new file mode 100644
+index 0000000..85353e4
+--- /dev/null
++++ b/sql/003_resultado_entrega_tarefas.sql
+@@ -0,0 +1,9 @@
++-- Executar no SQL Editor do Supabase correto, somente se o banco não for
++-- gerenciado por Alembic. Não remove ou modifica tarefas existentes.
++-- Seguro para reexecução em banco onde a coluna já existe.
++
++ALTER TABLE public.tarefas
++    ADD COLUMN IF NOT EXISTS resultado_entrega TEXT;
++
++COMMENT ON COLUMN public.tarefas.resultado_entrega
++    IS 'Resumo opcional do que foi realizado na conclusão da tarefa';
+diff --git a/tests/test_api_postgres.py b/tests/test_api_postgres.py
+index 90ef392..e16f67a 100644
+--- a/tests/test_api_postgres.py
++++ b/tests/test_api_postgres.py
+@@ -60,6 +60,20 @@ def test_fluxo_projetos_isolamento_e_mfa():
+     assert movida.status_code == 200, movida.text
+     assert client.get(f"/api/v1/versoes/{versao_id}", headers=autorizado_1).json()["progresso"] == 75
+ 
++    concluida = client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={
++        "status": "concluido", "ordem": 0,
++        "resultado_entrega": "  Corrigido o fluxo de agendamento e validada a interface.  ",
++    }, headers=autorizado_1)
++    assert concluida.status_code == 200, concluida.text
++    assert concluida.json()["resultado_entrega"] == "Corrigido o fluxo de agendamento e validada a interface."
++    assert client.get(f"/api/v1/versoes/{versao_id}", headers=autorizado_1).json()["progresso"] == 100
++
++    reaberta = client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={
++        "status": "em_revisao", "ordem": 0,
++    }, headers=autorizado_1)
++    assert reaberta.status_code == 200, reaberta.text
++    assert reaberta.json()["resultado_entrega"] == concluida.json()["resultado_entrega"]
++
+     geracao = client.post("/api/v1/auth/mfa/gerar", headers=autorizado_1)
+     assert geracao.status_code == 200
+     segredo = geracao.json()["segredo_base32"]
+diff --git a/tests/test_resultado_entrega.py b/tests/test_resultado_entrega.py
+new file mode 100644
+index 0000000..5db1367
+--- /dev/null
++++ b/tests/test_resultado_entrega.py
+@@ -0,0 +1,95 @@
++"""Contrato do registro de conclusão, sem acesso a banco real."""
++
++from types import SimpleNamespace
++from unittest.mock import Mock
++from uuid import uuid4
++
++import pytest
++from fastapi.testclient import TestClient
++from pydantic import ValidationError
++
++from app.api.v1 import tarefas as rotas_tarefas
++from app.main import app
++from app.models.tarefa import Tarefa
++from app.schemas.tarefa import TarefaAtualizar, TarefaCriar, TarefaMover
++
++
++def test_resultado_entrega_e_opcional_na_criacao_e_atualizacao():
++    entrada = TarefaCriar(projeto_id=uuid4(), titulo="Implementar recurso")
++    assert entrada.resultado_entrega is None
++    assert TarefaAtualizar().model_dump(exclude_unset=True) == {}
++    assert TarefaAtualizar(resultado_entrega="Concluído").model_dump(exclude_unset=True) == {
++        "resultado_entrega": "Concluído",
++    }
++    assert TarefaAtualizar(resultado_entrega=None).model_dump(exclude_unset=True) == {
++        "resultado_entrega": None,
++    }
++
++
++def test_movimentacao_nao_apaga_relato_anterior_sem_envio_explicito():
++    entrada = TarefaMover(status="em_revisao", ordem=0)
++    assert "resultado_entrega" not in entrada.model_fields_set
++    assert "resultado_entrega" not in entrada.model_dump(exclude_unset=True)
++
++
++@pytest.mark.parametrize("classe, dados", [
++    (TarefaCriar, {"projeto_id": uuid4(), "titulo": "Teste"}),
++    (TarefaAtualizar, {}),
++    (TarefaMover, {"status": "concluido", "ordem": 0}),
++])
++def test_limite_de_caracteres_do_relato(classe, dados):
++    with pytest.raises(ValidationError):
++        classe(**dados, resultado_entrega="x" * 20001)
++
++
++def test_modelo_tem_coluna_texto_opcional():
++    coluna = Tarefa.__table__.c.resultado_entrega
++    assert coluna.nullable is True
++    assert coluna.type.__class__.__name__ == "Text"
++
++
++@pytest.mark.parametrize("relato, esperado", [
++    ("  Ajustados os filtros e o layout.  ", "Ajustados os filtros e o layout."),
++    ("   ", None),
++    (None, None),
++])
++def test_movimento_concluido_salva_relato_apenas_quando_informado(monkeypatch, relato, esperado):
++    tarefa = SimpleNamespace(projeto_id=uuid4(), status="em_revisao", resultado_entrega="Relato antigo", ordem=0)
++    sessao = SimpleNamespace(commit=Mock(), refresh=Mock())
++    monkeypatch.setattr(rotas_tarefas, "tarefa_do_usuario", lambda *args: tarefa)
++    monkeypatch.setattr(rotas_tarefas, "bloquear_projeto", lambda *args: None)
++    monkeypatch.setattr(rotas_tarefas, "mover", lambda _s, t, estado, _o: setattr(t, "status", estado))
++
++    entrada = TarefaMover(status="concluido", ordem=0, resultado_entrega=relato)
++    resposta = rotas_tarefas.mover_card(uuid4(), entrada, usuario=object(), sessao=sessao)
++    assert resposta is tarefa
++    assert tarefa.resultado_entrega == esperado
++    assert tarefa.status == "concluido"
++    sessao.commit.assert_called_once()
++
++
++def test_reabrir_tarefa_preserva_relato(monkeypatch):
++    tarefa = SimpleNamespace(projeto_id=uuid4(), status="concluido", resultado_entrega="Entrega validada", ordem=0)
++    sessao = SimpleNamespace(commit=Mock(), refresh=Mock())
++    monkeypatch.setattr(rotas_tarefas, "tarefa_do_usuario", lambda *args: tarefa)
++    monkeypatch.setattr(rotas_tarefas, "bloquear_projeto", lambda *args: None)
++    monkeypatch.setattr(rotas_tarefas, "mover", lambda _s, t, estado, _o: setattr(t, "status", estado))
++
++    rotas_tarefas.mover_card(uuid4(), TarefaMover(status="em_andamento", ordem=0), usuario=object(), sessao=sessao)
++    assert tarefa.resultado_entrega == "Entrega validada"
++
++
++def test_api_e_frontend_expoem_conclusao():
++    cliente = TestClient(app)
++    schemas = cliente.get("/openapi.json").json()["components"]["schemas"]
++    for nome in ("TarefaCriar", "TarefaAtualizar", "TarefaMover", "TarefaSaida"):
++        assert "resultado_entrega" in schemas[nome]["properties"]
++    assert "resultado_entrega" not in schemas["TarefaMover"].get("required", [])
++
++    script = cliente.get("/static/app.js").text
++    estilo = cliente.get("/static/app.css").text
++    assert "Concluir tarefa" in script
++    assert 'id="form-completion"' in script
++    assert 't.status === \'concluido\' && t.resultado_entrega' in script
++    assert 'form.id===\'form-completion\'' in script
++    assert ".task-delivery" in estilo
