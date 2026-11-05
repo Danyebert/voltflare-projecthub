@@ -40,6 +40,8 @@ def criar(entrada: TarefaCriar, usuario: Usuario = Depends(usuario_atual), sessa
         raise HTTPException(422, "Título obrigatório")
     quantidade = len(reorganizar_coluna(sessao, entrada.projeto_id, entrada.status))
     tarefa = Tarefa(**entrada.model_dump(exclude={"titulo"}), titulo=entrada.titulo.strip(), ordem=quantidade)
+    if tarefa.observacao is not None:
+        tarefa.observacao = tarefa.observacao.strip() or None
     sessao.add(tarefa)
     sessao.commit()
     sessao.refresh(tarefa)
@@ -70,7 +72,11 @@ def atualizar(
             destino = len(reorganizar_coluna(sessao, tarefa.projeto_id, mudancas["status"]))
             mover(sessao, tarefa, mudancas.pop("status"), destino)
     for campo, valor in mudancas.items():
-        setattr(tarefa, campo, valor.strip() if campo == "titulo" else valor)
+        if campo == "titulo":
+            valor = valor.strip()
+        elif campo == "observacao" and valor is not None:
+            valor = valor.strip() or None
+        setattr(tarefa, campo, valor)
     sessao.commit()
     sessao.refresh(tarefa)
     return tarefa

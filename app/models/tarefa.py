@@ -33,6 +33,7 @@ class Tarefa(Base):
     versao_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     titulo: Mapped[str] = mapped_column(String(200), nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text)
+    observacao: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[SituacaoTarefa] = mapped_column(
         Enum(SituacaoTarefa, name="situacao_tarefa", values_callable=lambda cls: [i.value for i in cls], create_type=False),
         default=SituacaoTarefa.a_fazer, nullable=False,

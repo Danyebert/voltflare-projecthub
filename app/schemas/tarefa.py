@@ -11,6 +11,7 @@ class TarefaCriar(BaseModel):
     versao_id: UUID | None = None
     titulo: str = Field(min_length=1, max_length=200)
     descricao: str | None = Field(default=None, max_length=20000)
+    observacao: str | None = Field(default=None, max_length=20000)
     status: SituacaoTarefa = SituacaoTarefa.a_fazer
 
 
@@ -18,6 +19,7 @@ class TarefaAtualizar(BaseModel):
     versao_id: UUID | None = None
     titulo: str | None = Field(default=None, min_length=1, max_length=200)
     descricao: str | None = Field(default=None, max_length=20000)
+    observacao: str | None = Field(default=None, max_length=20000)
     status: SituacaoTarefa | None = None
 
 
@@ -33,6 +35,7 @@ class TarefaSaida(BaseModel):
     versao_id: UUID | None
     titulo: str
     descricao: str | None
+    observacao: str | None
     status: SituacaoTarefa
     ordem: int
     criado_em: datetime

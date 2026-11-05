@@ -10,6 +10,8 @@ const columns = [
   { id: 'concluido', name: 'Concluído', color: '#6de2b6' },
 ];
 const versionStatuses = { planejada: 'Planejada', em_desenvolvimento: 'Em desenvolvimento', concluida: 'Concluída' };
+// A ordem mais antiga primeiro mantém a cor de uma versão ao criar novas versões.
+const versionHues = [265, 171, 38, 338, 212, 94, 18, 190, 310, 237, 145, 8];
 const state = {
   user: null, authMode: 'login', projects: [], projectId: '', versions: [], tasks: [],
   tab: 'kanban', filter: 'todas', modal: null, mfaQr: null, mfaSecret: '', busy: false,
@@ -82,6 +84,12 @@ function renderAuth() {
 }
 function selectedProject() { return state.projects.find(p => p.id === state.projectId); }
 function selectedVersion() { return state.versions.find(v => v.id === state.filter); }
+function versionStyle(versionId) {
+  if (!versionId) return '';
+  const oldestFirst = [...state.versions].reverse();
+  const index = oldestFirst.findIndex(v => v.id === versionId);
+  return index < 0 ? '' : ` style="--version-hue:${versionHues[index % versionHues.length]}"`;
+}
 function filteredTasks() {
   if (state.filter === 'todas') return state.tasks;
   if (state.filter === 'sem') return state.tasks.filter(t => !t.versao_id);
@@ -105,13 +113,14 @@ function renderBoard() {
     const cards = items.map((t,i) => {
       const tag = state.versions.find(v => v.id === t.versao_id)?.tag_versao ?? 'Sem versão';
       return `<article class="task" draggable="true" data-card-id="${esc(t.id)}" data-order="${i}">
-        <div class="task-header"><span aria-hidden="true">⠿</span><button class="icon-btn" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Editar tarefa">↗</button></div>
+        <div class="task-header"><span class="drag-handle" title="Arraste para mover a tarefa" aria-hidden="true">⠿ <span>Arrastar</span></span><button class="task-edit" type="button" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Editar tarefa ${esc(t.titulo)}">✎ Editar</button></div>
         <button class="task-title" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.titulo)}</button>
         ${t.descricao ? `<p class="task-desc">${esc(t.descricao)}</p>` : ''}
-        <div class="task-foot"><span class="tag">${esc(tag)}</span><select data-move-task="${esc(t.id)}" aria-label="Mover ${esc(t.titulo)} para outra coluna">${columns.map(c => `<option value="${c.id}" ${c.id === t.status ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
+        ${t.observacao ? `<p class="task-note"><strong>Obs.</strong> ${esc(t.observacao)}</p>` : ''}
+        <div class="task-foot"><span class="tag ${t.versao_id ? 'version-tag' : 'version-none'}"${versionStyle(t.versao_id)}>${esc(tag)}</span><select data-move-task="${esc(t.id)}" aria-label="Mover ${esc(t.titulo)} para outra coluna" title="Mudar coluna">${columns.map(c => `<option value="${c.id}" ${c.id === t.status ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
       </article>`;
     }).join('');
-    return `<section class="column" data-drop-status="${col.id}"><div class="column-head"><span class="status-dot" style="--dot:${col.color}"></span>${col.name}<span class="count">${items.length}</span><button class="icon-btn" data-action="new-task" data-status="${col.id}" aria-label="Nova tarefa">＋</button></div><div class="cards">${cards || '<div class="empty-column">Solte uma tarefa aqui<br>ou crie uma nova.</div>'}<button class="add-card" data-action="new-task" data-status="${col.id}">＋ Adicionar tarefa</button></div></section>`;
+    return `<section class="column" data-drop-status="${col.id}"><div class="column-head"><span class="status-dot" style="--dot:${col.color}"></span>${col.name}<span class="count">${items.length}</span><button class="icon-btn" data-action="new-task" data-status="${col.id}" aria-label="Nova tarefa">＋</button></div><div class="cards"><div class="drop-guide" aria-hidden="true">↓ Solte aqui para mover para ${col.name}</div>${cards || '<div class="empty-column">Solte uma tarefa aqui<br>ou crie uma nova.</div>'}<button class="add-card" data-action="new-task" data-status="${col.id}">＋ Adicionar tarefa</button></div></section>`;
   }).join('');
   return `<div class="toolbar"><div><h2>Suas demandas</h2><p>Arraste os cards ou altere a coluna pelo seletor da tarefa.</p></div>${filter}</div>${counts}<div class="board-scroll"><div class="board">${body}</div></div>`;
 }
@@ -120,7 +129,7 @@ function renderVersions() {
     const label = versionStatuses[v.status] || v.status;
     const cls = v.status === 'concluida' ? 'badge-green' : v.status === 'em_desenvolvimento' ? 'badge-purple' : 'badge-gray';
     const date = v.data_lancamento ? new Date(`${v.data_lancamento}T12:00:00`).toLocaleDateString('pt-BR') : 'Sem data de lançamento';
-    return `<article class="version-row"><div class="version-icon">⑂</div><div class="version-name"><strong>${esc(v.tag_versao)}</strong><small>${esc(date)}</small></div><span class="badge ${cls}">${esc(label)}</span><div class="version-progress"><div><span>Progresso</span><strong>${esc(v.progresso)}%</strong></div>${progressHtml(v.progresso)}</div><button class="icon-btn" data-action="edit-version" data-id="${esc(v.id)}" aria-label="Editar versão">✎</button><button class="btn btn-secondary" data-action="version-tasks" data-id="${esc(v.id)}">Ver tarefas →</button></article>`;
+    return `<article class="version-row"><div class="version-icon version-color"${versionStyle(v.id)}>⑂</div><div class="version-name"><strong class="version-name-tag"${versionStyle(v.id)}>${esc(v.tag_versao)}</strong><small>${esc(date)}</small></div><span class="badge ${cls}">${esc(label)}</span><div class="version-progress"><div><span>Progresso</span><strong>${esc(v.progresso)}%</strong></div>${progressHtml(v.progresso)}</div><button class="icon-btn" data-action="edit-version" data-id="${esc(v.id)}" aria-label="Editar versão">✎</button><button class="btn btn-secondary" data-action="version-tasks" data-id="${esc(v.id)}">Ver tarefas →</button></article>`;
   }).join('') : '<div class="empty-column" style="padding:60px">Nenhuma versão cadastrada. Crie a primeira para organizar os lançamentos.</div>'}</section>`;
 }
 function renderDashboard() {
@@ -152,7 +161,7 @@ function renderModal() {
   const { type, item, status } = state.modal;
   if (type === 'project') return modalShell(item ? 'Editar projeto' : 'Novo projeto', 'Informações principais do seu projeto.', `<form class="form" id="form-project"><label>Nome do projeto<input class="field" name="nome" value="${esc(item?.nome || '')}" required maxlength="150" placeholder="Ex.: Portal do Cliente"></label><label>Descrição<textarea class="field" name="descricao" placeholder="Objetivo do projeto...">${esc(item?.descricao || '')}</textarea></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-project">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar projeto →</button></div></form>`);
   if (type === 'version') return modalShell(item ? 'Editar versão' : 'Nova versão', 'Planeje o próximo lançamento.', `<form class="form" id="form-version"><label>Tag da versão<input class="field" name="tag_versao" value="${esc(item?.tag_versao || '')}" required maxlength="50" placeholder="Ex.: v1.0.0"></label><label>Situação<select class="field" name="status">${Object.entries(versionStatuses).map(([key,label]) => `<option value="${key}" ${item?.status === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label><label>Data de lançamento (opcional)<input class="field" type="date" name="data_lancamento" value="${esc(item?.data_lancamento || '')}"></label><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-version">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar versão →</button></div></form>`);
-  if (type === 'task') return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task"><label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label><label>Descrição<textarea class="field" name="descricao" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label><div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${(item?.status || status) === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
+  if (type === 'task') return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task"><label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label><label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label><label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label><div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${(item?.status || status) === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div><div class="modal-actions">${item ? '<button type="button" class="btn btn-danger" data-action="delete-task">Excluir</button>' : ''}<button class="btn btn-primary" type="submit">Salvar tarefa →</button></div></form>`);
   if (type === 'mfa') {
     if (state.user.mfa_ativado) return modalShell('Autenticação em duas etapas', 'Proteção de acesso.', '<div class="mfa-intro">✓ O Google Authenticator está ativado na sua conta. Cada novo login solicitará um código temporário.</div>');
     if (!state.mfaQr) return modalShell('Ativar Google Authenticator', 'Uma camada adicional de segurança.', '<div class="mfa-intro">Escaneie um QR Code no aplicativo Google Authenticator e confirme um código de seis dígitos para ativar o segundo fator.</div><button class="btn btn-primary btn-block" data-action="generate-mfa">Gerar QR Code →</button>');
@@ -203,6 +212,7 @@ async function moveTask(id, status, order) {
   await execute(async () => {
     await request(`/api/v1/tarefas/${id}/mover`,'PATCH',{status,ordem:order});
     await loadWorkspace();
+    notify(`Tarefa movida para ${columns.find(c => c.id === status)?.name || 'outra coluna'}.`, true);
   });
 }
 
@@ -285,6 +295,7 @@ root.addEventListener('submit', event => {
       const item=state.modal?.item;
       return mutation(item?`/api/v1/tarefas/${item.id}`:'/api/v1/tarefas',item?'PATCH':'POST',{
         ...(item?{}:{projeto_id:state.projectId}),titulo:values.titulo,descricao:values.descricao||null,
+        observacao:values.observacao.trim()||null,
         status:values.status,versao_id:values.versao_id||null,
       });
     }
@@ -294,17 +305,48 @@ root.addEventListener('submit', event => {
     }
   });
 });
+let draggingTaskId = null;
+function clearDragState() {
+  document.body.classList.remove('kanban-dragging');
+  root.querySelectorAll('.is-dragging,.is-drop-target').forEach(node => {
+    node.classList.remove('is-dragging', 'is-drop-target');
+  });
+  draggingTaskId = null;
+}
 root.addEventListener('dragstart',event=>{
   const card=event.target.closest('[data-card-id]');
-  if (card && event.dataTransfer) {event.dataTransfer.setData('text/plain',card.dataset.cardId);event.dataTransfer.effectAllowed='move';}
+  if (!card || !event.dataTransfer) return;
+  draggingTaskId = card.dataset.cardId;
+  event.dataTransfer.setData('text/plain', draggingTaskId);
+  event.dataTransfer.effectAllowed = 'move';
+  // O navegador precisa capturar a imagem do card antes de aplicarmos a transparência.
+  requestAnimationFrame(() => {
+    if (draggingTaskId === card.dataset.cardId) {
+      card.classList.add('is-dragging');
+      document.body.classList.add('kanban-dragging');
+    }
+  });
 });
-root.addEventListener('dragover',event=>{if(event.target.closest('[data-drop-status]'))event.preventDefault();});
+root.addEventListener('dragover',event=>{
+  if (!draggingTaskId) return;
+  const column=event.target.closest('[data-drop-status]');
+  root.querySelectorAll('.is-drop-target').forEach(node => {
+    if (node !== column) node.classList.remove('is-drop-target');
+  });
+  if (!column) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  column.classList.add('is-drop-target');
+});
 root.addEventListener('drop',event=>{
   const column=event.target.closest('[data-drop-status]');
-  if (!column || !event.dataTransfer) return;
+  if (!column || !event.dataTransfer || !draggingTaskId) return;
   event.preventDefault();
   const id=event.dataTransfer.getData('text/plain');
   const card=event.target.closest('[data-card-id]');
-  if (id) moveTask(id,column.dataset.dropStatus,card?Number(card.dataset.order):100000);
+  const order=card && card.dataset.cardId !== id ? Number(card.dataset.order) : 100000;
+  clearDragState();
+  if (id && state.tasks.some(t => t.id === id)) moveTask(id,column.dataset.dropStatus,order);
 });
+root.addEventListener('dragend',clearDragState);
 bootstrap();
