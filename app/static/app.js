@@ -92,7 +92,7 @@ function renderAuth() {
     <section class="auth-area"><div class="auth-box"><div class="brand">${brand}</div><div class="auth-kicker">♢</div>
       <h2>${heading}</h2><p>${subheading}</p><form class="form" id="form-auth">${fields}<button class="btn btn-primary btn-block" type="submit">${action} →</button></form>
       <div class="auth-bottom">${state.authMode === 'login' ? 'Ainda não tem uma conta? <button class="text-button" data-action="cadastro">Cadastre-se</button>' : 'Voltar ao login? <button class="text-button" data-action="login">Fazer login</button>'}</div>
-      <p class="auth-safe">◇ Acesso privado e criptografado</p></div></section></main>`;
+      <p class="auth-safe">◇ Sessão assinada por 8 horas · Cookie HTTP-only · SameSite Strict · credenciais protegidas</p></div></section></main>`;
 }
 function selectedProject() { return state.projects.find(p => p.id === state.projectId); }
 function selectedVersion() { return state.versions.find(v => v.id === state.filter); }

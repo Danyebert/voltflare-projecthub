@@ -14,6 +14,9 @@ from app.models.usuario import Usuario
 
 esquema_bearer = HTTPBearer(auto_error=False)
 ALGORITMO = "HS256"
+DURACAO_MFA_MINUTOS = 5
+DURACAO_ACESSO_API_MINUTOS = 30
+DURACAO_SESSAO_WEB_MINUTOS = 8 * 60
 
 
 def gerar_hash(senha: str) -> str:
@@ -32,10 +35,15 @@ def verificar_senha(senha: str, senha_hash: str) -> bool:
 
 
 def criar_token(usuario_id: UUID, escopo: str = "acesso") -> str:
-    if escopo not in {"acesso", "mfa_pendente"}:
+    duracoes = {
+        "acesso": DURACAO_ACESSO_API_MINUTOS,
+        "mfa_pendente": DURACAO_MFA_MINUTOS,
+        "sessao_web": DURACAO_SESSAO_WEB_MINUTOS,
+    }
+    if escopo not in duracoes:
         raise ValueError("Escopo inválido")
     agora = datetime.now(timezone.utc)
-    expira = agora + timedelta(minutes=5 if escopo == "mfa_pendente" else 30)
+    expira = agora + timedelta(minutes=duracoes[escopo])
     cfg = configuracao()
     return jwt.encode(
         {
@@ -80,10 +88,11 @@ def usuario_atual(
     credenciais: HTTPAuthorizationCredentials | None = Depends(esquema_bearer),
     sessao: Session = Depends(obter_sessao),
 ) -> Usuario:
+    # O token de navegador (8 h) não pode ser reutilizado como Bearer de API.
     token = credenciais.credentials if credenciais else request.cookies.get("gp_acesso")
     if token is None:
         raise HTTPException(status_code=401, detail="Autenticação necessária")
-    usuario_id = decodificar_token(token, "acesso")
+    usuario_id = decodificar_token(token, "acesso" if credenciais else "sessao_web")
     usuario = sessao.get(Usuario, usuario_id)
     if usuario is None:
         raise HTTPException(status_code=401, detail="Usuário não encontrado")

@@ -34,6 +34,7 @@ ProjectHub-FastAPI/
 ### O que foi preservado
 
 - Cadastro/login com bcrypt e JWT (o JWT não fica acessível ao JavaScript do navegador).
+- Sessão web assinada por 8 horas (JWT de escopo exclusivo em cookie `HttpOnly`/`SameSite=Strict`, com `Secure` em produção); o desafio 2FA continua limitado a 5 minutos.
 - Google Authenticator: QR Code, chave Base32, ativação e segundo passo no login.
 - CRUD completo de projetos, versões e tarefas com isolamento por usuário.
 - Kanban com cinco colunas, arrastar/soltar no desktop e seletor de status no celular.
@@ -157,6 +158,22 @@ Após testar a interface, aplique a mesma revisão no Supabase de produção
 **antes** do deploy do frontend/backend na Vercel. O SQL é idempotente e não
 apaga dados; não faça `downgrade` em produção.
 
+### Sessão assinada por 8 horas
+
+Após login e eventual verificação 2FA, o navegador recebe um JWT **assinado**
+com validade fixa de **8 horas** em cookie de autenticação `gp_acesso`
+(`HttpOnly`, `SameSite=Strict`, `Secure` se `COOKIE_SECURE=true`). O cookie
+CSRF, separado e legível pelo JavaScript da mesma origem, também vence em 8 horas.
+A senha continua armazenada somente como hash bcrypt; o JWT não é lido
+pelo frontend. Não há renovação automática: mesmo com atividade, uma nova
+autenticação será exigida ao término das 8 horas.
+
+- Login com Google Authenticator: o desafio preliminar permanece válido por **5 minutos**. As 8 horas começam após a validação do código.
+- Integrações Bearer (`/api/v1/auth/*`): continuam com JWT de **30 minutos**. Os dois tipos de token têm escopos diferentes e não são intercambiáveis.
+- Após publicar esta mudança, as sessões existentes precisarão realizar login novamente, pois o novo token web usa outro escopo.
+- Em produção na Vercel, mantenha `COOKIE_SECURE=true` e HTTPS obrigatório. No WSL via HTTP, mantenha `COOKIE_SECURE=false`.
+- A alteração não envolve banco de dados: **nenhuma migration é necessária**.
+
 Inicie o sistema:
 
 ```bash
@@ -214,6 +231,6 @@ Conforme orientação do Supabase, *Transaction pooler* porta 6543 atende funç�
 
 ## Segurança e pendências
 
-As sessões de navegador utilizam cookies `HttpOnly`, `SameSite=Strict` e `Secure` em produção, protegidos por cabeçalho CSRF nas operações mutáveis. A API continua aceitando JWT Bearer para integrações externas. Cada recurso valida o titular por `usuario_id`.
+As sessões de navegador utilizam cookies `HttpOnly`, `SameSite=Strict` e `Secure` em produção, protegidos por cabeçalho CSRF nas operações mutáveis. O cookie de autenticação tem validade de 8 horas, sem renovação por atividade; a API Bearer mantém tokens de 30 minutos. Cada recurso valida o titular por `usuario_id`.
 
 Antes de publicar para acesso amplo: adicionar rate limiting distribuído a login/MFA/cadastro, recuperação segura do 2FA, testes de integração contra Supabase de teste com guarda rígida, logs/monitoramento e exercícios de backup/restauração.

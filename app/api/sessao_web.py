@@ -14,7 +14,10 @@ from sqlalchemy.orm import Session
 from app.api.v1.autenticacao import HASH_FICTICIO
 from app.core.config import configuracao
 from app.core.database import obter_sessao
-from app.core.security import criar_token, decodificar_token, usuario_atual, verificar_senha
+from app.core.security import (
+    DURACAO_MFA_MINUTOS, DURACAO_SESSAO_WEB_MINUTOS,
+    criar_token, decodificar_token, usuario_atual, verificar_senha,
+)
 from app.models.usuario import Usuario
 from app.schemas.autenticacao import CodigoMfaEntrada, LoginEntrada, UsuarioSaida
 from app.services.mfa import consumir_intervalo, intervalo_codigo_valido
@@ -40,11 +43,12 @@ def entrar(entrada: LoginEntrada, sessao: Session = Depends(obter_sessao)):
     resposta = JSONResponse({"mfa_necessario": usuario.mfa_ativado})
     resposta.delete_cookie("gp_acesso", path="/")
     resposta.delete_cookie("gp_mfa", path="/")
-    definir_cookie(resposta, "gp_csrf", secrets.token_urlsafe(32), 30, http_only=False)
     if usuario.mfa_ativado:
-        definir_cookie(resposta, "gp_mfa", criar_token(usuario.id, "mfa_pendente"), 5)
+        definir_cookie(resposta, "gp_csrf", secrets.token_urlsafe(32), DURACAO_MFA_MINUTOS, http_only=False)
+        definir_cookie(resposta, "gp_mfa", criar_token(usuario.id, "mfa_pendente"), DURACAO_MFA_MINUTOS)
     else:
-        definir_cookie(resposta, "gp_acesso", criar_token(usuario.id), 30)
+        definir_cookie(resposta, "gp_csrf", secrets.token_urlsafe(32), DURACAO_SESSAO_WEB_MINUTOS, http_only=False)
+        definir_cookie(resposta, "gp_acesso", criar_token(usuario.id, "sessao_web"), DURACAO_SESSAO_WEB_MINUTOS)
     resposta.headers["Cache-Control"] = "no-store, private"
     return resposta
 
@@ -66,8 +70,8 @@ def validar_2fa(entrada: CodigoMfaEntrada, request: Request, sessao: Session = D
 
     resposta = JSONResponse({"autenticado": True})
     resposta.delete_cookie("gp_mfa", path="/")
-    definir_cookie(resposta, "gp_acesso", criar_token(usuario.id), 30)
-    definir_cookie(resposta, "gp_csrf", secrets.token_urlsafe(32), 30, http_only=False)
+    definir_cookie(resposta, "gp_acesso", criar_token(usuario.id, "sessao_web"), DURACAO_SESSAO_WEB_MINUTOS)
+    definir_cookie(resposta, "gp_csrf", secrets.token_urlsafe(32), DURACAO_SESSAO_WEB_MINUTOS, http_only=False)
     resposta.headers["Cache-Control"] = "no-store, private"
     return resposta
 
