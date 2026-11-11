@@ -10,6 +10,18 @@ const columns = [
   { id: 'concluido', name: 'Concluído', color: '#6de2b6' },
 ];
 const versionStatuses = { planejada: 'Planejada', em_desenvolvimento: 'Em desenvolvimento', concluida: 'Concluída' };
+const taskTypes = {
+  criacao_tela: { label: 'Criação de tela', hue: 199 },
+  nova_funcionalidade: { label: 'Nova funcionalidade', hue: 162 },
+  bug: { label: 'Bug', hue: 5 },
+  correcao: { label: 'Correção', hue: 37 },
+  melhoria: { label: 'Melhoria', hue: 268 },
+  refatoracao: { label: 'Refatoração', hue: 225 },
+  integracao: { label: 'Integração', hue: 178 },
+  teste: { label: 'Teste', hue: 326 },
+  documentacao: { label: 'Documentação', hue: 81 },
+  outros: { label: 'Outros', hue: 215 },
+};
 // A ordem mais antiga primeiro mantém a cor de uma versão ao criar novas versões.
 const versionHues = [265, 171, 38, 338, 212, 94, 18, 190, 310, 237, 145, 8];
 const state = {
@@ -112,9 +124,11 @@ function renderBoard() {
     const items = tasks.filter(t => t.status === col.id).sort((a,b) => a.ordem - b.ordem);
     const cards = items.map((t,i) => {
       const tag = state.versions.find(v => v.id === t.versao_id)?.tag_versao ?? 'Sem versão';
+      const type = taskTypes[t.tipo_tarefa] || taskTypes.outros;
       return `<article class="task" draggable="true" data-card-id="${esc(t.id)}" data-order="${i}">
         <div class="task-header"><span class="drag-handle" title="Arraste para mover a tarefa" aria-hidden="true">⠿ <span>Arrastar</span></span><button class="task-edit" type="button" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Editar tarefa ${esc(t.titulo)}">✎ Editar</button></div>
         <button class="task-title" data-action="edit-task" data-id="${esc(t.id)}">${esc(t.titulo)}</button>
+        <div class="task-type-row"><span class="task-kind" style="--type-hue:${type.hue}">${esc(type.label)}</span></div>
         ${t.descricao ? `<p class="task-desc">${esc(t.descricao)}</p>` : ''}
         ${t.observacao ? `<p class="task-note"><strong>Obs.</strong> ${esc(t.observacao)}</p>` : ''}
         ${t.status === 'concluido' && t.resultado_entrega ? `<div class="task-delivery"><strong>✓ O que foi feito</strong><p>${esc(t.resultado_entrega)}</p></div>` : ''}
@@ -166,6 +180,7 @@ function renderModal() {
     const statusAtual = item?.status || status;
     return modalShell(item ? 'Editar tarefa' : 'Nova tarefa', 'Detalhes, etapa e versão vinculada.', `<form class="form" id="form-task">
       <label>Título da tarefa<input class="field" name="titulo" value="${esc(item?.titulo || '')}" required maxlength="200" placeholder="O que precisa ser feito?"></label>
+      <label>Tipo de tarefa<select class="field" name="tipo_tarefa" required><option value="" disabled ${item?.tipo_tarefa ? '' : 'selected'}>Selecione o tipo da demanda...</option>${Object.entries(taskTypes).map(([key, type]) => `<option value="${key}" ${item?.tipo_tarefa === key ? 'selected' : ''}>${esc(type.label)}</option>`).join('')}</select></label>
       <label>Descrição<textarea class="field" name="descricao" maxlength="20000" placeholder="Critérios de aceite, detalhes...">${esc(item?.descricao || '')}</textarea></label>
       <label>Observação (opcional)<textarea class="field" name="observacao" maxlength="20000" placeholder="Anotações adicionais sobre esta tarefa...">${esc(item?.observacao || '')}</textarea></label>
       <div class="form-row"><label>Coluna<select class="field" name="status">${columns.map(c => `<option value="${c.id}" ${statusAtual === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></label><label>Versão<select class="field" name="versao_id"><option value="">Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${(item?.versao_id || (!item && !['todas','sem'].includes(state.filter) ? state.filter : '')) === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select></label></div>
@@ -320,7 +335,7 @@ root.addEventListener('submit', event => {
     if (form.id==='form-task') {
       const item=state.modal?.item;
       return mutation(item?`/api/v1/tarefas/${item.id}`:'/api/v1/tarefas',item?'PATCH':'POST',{
-        ...(item?{}:{projeto_id:state.projectId}),titulo:values.titulo,descricao:values.descricao||null,
+        ...(item?{}:{projeto_id:state.projectId}),titulo:values.titulo,tipo_tarefa:values.tipo_tarefa,descricao:values.descricao||null,
         observacao:values.observacao.trim()||null,
         ...(values.status === 'concluido' ? {resultado_entrega:values.resultado_entrega.trim()||null} : {}),
         status:values.status,versao_id:values.versao_id||null,

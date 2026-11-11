@@ -17,6 +17,19 @@ class SituacaoTarefa(StrEnum):
     concluido = "concluido"
 
 
+class TipoTarefa(StrEnum):
+    criacao_tela = "criacao_tela"
+    nova_funcionalidade = "nova_funcionalidade"
+    bug = "bug"
+    correcao = "correcao"
+    melhoria = "melhoria"
+    refatoracao = "refatoracao"
+    integracao = "integracao"
+    teste = "teste"
+    documentacao = "documentacao"
+    outros = "outros"
+
+
 class Tarefa(Base):
     __tablename__ = "tarefas"
     __table_args__ = (
@@ -32,6 +45,7 @@ class Tarefa(Base):
     projeto_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projetos.id", ondelete="CASCADE"), nullable=False)
     versao_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
     titulo: Mapped[str] = mapped_column(String(200), nullable=False)
+    tipo_tarefa: Mapped[str] = mapped_column(String(32), default=TipoTarefa.outros, server_default=text("'outros'"), nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text)
     observacao: Mapped[str | None] = mapped_column(Text, nullable=True)
     resultado_entrega: Mapped[str | None] = mapped_column(Text, nullable=True)

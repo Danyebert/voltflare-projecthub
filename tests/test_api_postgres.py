@@ -46,15 +46,22 @@ def test_fluxo_projetos_isolamento_e_mfa():
     assert resposta.status_code == 201, resposta.text
     versao_id = resposta.json()["id"]
 
-    resposta = client.post("/api/v1/tarefas", json={"projeto_id": projeto_id, "versao_id": versao_id, "titulo": "Primeira entrega", "observacao": "  Aguardar confirmação  "}, headers=autorizado_1)
+    resposta = client.post("/api/v1/tarefas", json={"projeto_id": projeto_id, "versao_id": versao_id, "titulo": "Primeira entrega", "tipo_tarefa": "bug", "observacao": "  Aguardar confirmação  "}, headers=autorizado_1)
     assert resposta.status_code == 201, resposta.text
     assert resposta.json()["observacao"] == "Aguardar confirmação"
+    assert resposta.json()["tipo_tarefa"] == "bug"
     tarefa_id = resposta.json()["id"]
     assert client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={"status": "em_revisao", "ordem": 0}, headers=autorizado_2).status_code == 404
 
     limpa = client.patch(f"/api/v1/tarefas/{tarefa_id}", json={"observacao": None}, headers=autorizado_1)
     assert limpa.status_code == 200, limpa.text
     assert limpa.json()["observacao"] is None
+
+    atualiza_tipo = client.patch(f"/api/v1/tarefas/{tarefa_id}", json={"tipo_tarefa": "correcao"}, headers=autorizado_1)
+    assert atualiza_tipo.status_code == 200, atualiza_tipo.text
+    assert atualiza_tipo.json()["tipo_tarefa"] == "correcao"
+    assert client.get(f"/api/v1/tarefas/{tarefa_id}", headers=autorizado_1).json()["tipo_tarefa"] == "correcao"
+    assert client.patch(f"/api/v1/tarefas/{tarefa_id}", json={"tipo_tarefa": "invalido"}, headers=autorizado_1).status_code == 422
 
     movida = client.patch(f"/api/v1/tarefas/{tarefa_id}/mover", json={"status": "em_revisao", "ordem": 0}, headers=autorizado_1)
     assert movida.status_code == 200, movida.text

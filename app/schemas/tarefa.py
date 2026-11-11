@@ -3,13 +3,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.tarefa import SituacaoTarefa
+from app.models.tarefa import SituacaoTarefa, TipoTarefa
 
 
 class TarefaCriar(BaseModel):
     projeto_id: UUID
     versao_id: UUID | None = None
     titulo: str = Field(min_length=1, max_length=200)
+    tipo_tarefa: TipoTarefa = TipoTarefa.outros
     descricao: str | None = Field(default=None, max_length=20000)
     observacao: str | None = Field(default=None, max_length=20000)
     resultado_entrega: str | None = Field(default=None, max_length=20000)
@@ -19,6 +20,7 @@ class TarefaCriar(BaseModel):
 class TarefaAtualizar(BaseModel):
     versao_id: UUID | None = None
     titulo: str | None = Field(default=None, min_length=1, max_length=200)
+    tipo_tarefa: TipoTarefa | None = None
     descricao: str | None = Field(default=None, max_length=20000)
     observacao: str | None = Field(default=None, max_length=20000)
     resultado_entrega: str | None = Field(default=None, max_length=20000)
@@ -37,6 +39,7 @@ class TarefaSaida(BaseModel):
     projeto_id: UUID
     versao_id: UUID | None
     titulo: str
+    tipo_tarefa: TipoTarefa
     descricao: str | None
     observacao: str | None
     resultado_entrega: str | None

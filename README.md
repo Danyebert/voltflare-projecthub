@@ -24,6 +24,7 @@ ProjectHub-FastAPI/
 ├── sql/001_inicial.sql           # SQL para banco novo (alternativa ao Alembic)
 ├── sql/002_observacao_tarefas.sql # SQL avulso para bancos já existentes
 ├── sql/003_resultado_entrega_tarefas.sql # SQL avulso do relato de conclusão
+├── sql/004_tipo_tarefa.sql        # SQL avulso da classificação de tarefas
 ├── tests/
 ├── .env.example
 ├── requirements.txt
@@ -38,6 +39,7 @@ ProjectHub-FastAPI/
 - Kanban com cinco colunas, arrastar/soltar no desktop e seletor de status no celular.
 - Campo **Observação (opcional)** nas tarefas, além da descrição, exibido no card quando preenchido.
 - Relato opcional **O que foi feito** ao concluir uma tarefa; destaque no card concluído e edição posterior.
+- Seletor **Tipo de tarefa** (criação de tela, funcionalidade, bug, correção, melhoria, refatoração, integração, teste, documentação e outros), com etiqueta colorida no card e edição posterior.
 - Progresso calculado em tempo real: `0%`, `35%`, `75%`, `100%`.
 - Banco PostgreSQL em português com índices, relacionamentos, RLS, triggers e Alembic.
 
@@ -138,6 +140,23 @@ Confirme primeiro no Supabase de **TESTE**. Depois de testar a aplicação,
 aplique a mesma mudança no banco de **PRODUÇÃO** antes de publicar o frontend.
 O SQL é idempotente e preserva dados; não execute `downgrade` em produção.
 
+### Atualização 0004 — tipo de tarefa
+
+O formulário **Nova tarefa / Editar tarefa** tem agora o seletor obrigatório
+**Tipo de tarefa**. O tipo aparece no card como etiqueta colorida, sem modificar
+o esquema de cores das versões. A coluna `tarefas.tipo_tarefa` é `VARCHAR(32)
+NOT NULL DEFAULT 'outros'`: todas as tarefas anteriores ficam com **Outros**,
+preservando título, descrição, observação, status e versão. Você pode mudar o
+tipo de qualquer tarefa usando **Editar**. Clientes antigos da API continuam
+funcionando porque o backend também assume **Outros** quando o campo é omitido.
+
+- **Banco gerenciado por Alembic:** execute `alembic upgrade head` no ambiente de **teste**.
+- **Banco criado por SQL Editor, sem histórico Alembic:** execute somente `sql/004_tipo_tarefa.sql` no Supabase de **teste**. Não misture os dois processos.
+
+Após testar a interface, aplique a mesma revisão no Supabase de produção
+**antes** do deploy do frontend/backend na Vercel. O SQL é idempotente e não
+apaga dados; não faça `downgrade` em produção.
+
 Inicie o sistema:
 
 ```bash
@@ -154,13 +173,14 @@ uvicorn main:app --reload --host 127.0.0.1 --port 8000
 
 1. Cadastrar usuário e entrar.
 2. Criar projeto e versão `v1.0.0`.
-3. Criar tarefas em diferentes colunas, com e sem observação, e editar/remover a observação.
-4. Arrastar cards no desktop, ou alterar o status no seletor do celular.
-5. Mover para **Concluído**, preencher **O que foi feito** e confirmar que aparece no card; editar o registro e reabrir a tarefa para verificar que o texto foi preservado.
-6. Verificar percentual do projeto e da versão.
-7. Configurar o Google Authenticator e confirmar o código.
-8. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
-9. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
+3. Criar tarefas de tipos diferentes (Bug, Correção, Criação de tela etc.) e conferir as etiquetas coloridas. Editar o tipo e confirmar a alteração depois de atualizar a página. Testar tarefas antigas classificadas como **Outros**.
+4. Criar tarefas em diferentes colunas, com e sem observação, e editar/remover a observação.
+5. Arrastar cards no desktop, ou alterar o status no seletor do celular.
+6. Mover para **Concluído**, preencher **O que foi feito** e confirmar que aparece no card; editar o registro e reabrir a tarefa para verificar que o texto foi preservado.
+7. Verificar percentual do projeto e da versão.
+8. Configurar o Google Authenticator e confirmar o código.
+9. Sair, aguardar **um novo código TOTP** e entrar novamente com 2FA.
+10. Testar outro usuário e confirmar que não enxerga projetos do primeiro.
 
 ### Testes automatizados
 

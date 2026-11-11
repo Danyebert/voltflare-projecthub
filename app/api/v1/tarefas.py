@@ -67,6 +67,8 @@ def atualizar(
         validar_versao_do_projeto(sessao, mudancas["versao_id"], tarefa.projeto_id)
     if "titulo" in mudancas and (mudancas["titulo"] is None or not mudancas["titulo"].strip()):
         raise HTTPException(422, "Título obrigatório")
+    if "tipo_tarefa" in mudancas and mudancas["tipo_tarefa"] is None:
+        raise HTTPException(422, "Tipo de tarefa obrigatório")
     if "status" in mudancas:
         if mudancas["status"] is None:
             raise HTTPException(422, "Status obrigatório")
