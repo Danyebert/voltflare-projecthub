@@ -65,7 +65,7 @@ def test_frontend_tem_visao_geral_e_quatro_colunas():
     assert "view: 'overview'" in js
     assert 'function renderOverview()' in js
     assert 'function renderOverviewCards()' in js
-    assert 'data-action="show-overview"' in js
+    assert "nav('show-overview'" in js
     assert 'id="overview-search"' in js
     assert "{ id: 'pendente'" not in js
     assert "{ id: 'a_fazer'" in js

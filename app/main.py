@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app.api.v1 import autenticacao, projetos, tarefas, versoes
+from app.api.v1 import autenticacao, projetos, tarefas, versoes, checklists_versoes
 from app.api import sessao_web
 from app.core.config import configuracao
 from app.core.database import engine
@@ -22,7 +22,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for roteador in (autenticacao.roteador, projetos.roteador, versoes.roteador, tarefas.roteador):
+for roteador in (autenticacao.roteador, projetos.roteador, versoes.roteador, tarefas.roteador, checklists_versoes.roteador):
     app.include_router(roteador, prefix="/api/v1")
 
 app.include_router(sessao_web.roteador)

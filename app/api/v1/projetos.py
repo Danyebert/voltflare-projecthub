@@ -54,6 +54,8 @@ def atualizar(
 ):
     projeto = projeto_do_usuario(sessao, projeto_id, usuario)
     for campo, valor in entrada.model_dump(exclude_unset=True).items():
+        if campo == "favorito" and valor is None:
+            raise HTTPException(422, "Favorito deve ser verdadeiro ou falso")
         if campo == "nome" and (valor is None or not valor.strip()):
             raise HTTPException(422, "Nome obrigatório")
         setattr(projeto, campo, valor.strip() if campo == "nome" else valor)

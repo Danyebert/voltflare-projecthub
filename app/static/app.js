@@ -25,8 +25,38 @@ const taskTypes = {
 const versionHues = [265, 171, 38, 338, 212, 94, 18, 190, 310, 237, 145, 8];
 const state = {
   user: null, authMode: 'login', projects: [], projectId: '', versions: [], tasks: [],
-  view: 'overview', tab: 'kanban', filter: 'todas', overviewQuery: '', overviewSort: 'nome', modal: null, mfaQr: null, mfaSecret: '', busy: false,
+  view: 'overview', tab: 'kanban', filter: 'todas', overviewQuery: '', overviewSort: 'nome', onlyFavorites: false, releaseSelectedId: '', checklist: [], modal: null, mfaQr: null, mfaSecret: '', busy: false,
 };
+
+
+const THEME_KEY = 'projecthub_tema';
+const THEME_MODES = new Set(['light', 'dark', 'system']);
+const colorScheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+function themeChoice() {
+  try { const saved = localStorage.getItem(THEME_KEY); return THEME_MODES.has(saved) ? saved : 'system'; }
+  catch { return 'system'; }
+}
+function applyTheme(choice = themeChoice()) {
+  const chosen = THEME_MODES.has(choice) ? choice : 'system';
+  const actual = chosen === 'system' ? (colorScheme?.matches ? 'dark' : 'light') : chosen;
+  document.documentElement.dataset.theme = actual;
+  document.documentElement.dataset.themeChoice = chosen;
+  const tag = document.querySelector('meta[name="theme-color"]');
+  if (tag) tag.content = actual === 'dark' ? '#101e21' : '#f2f6f5';
+  document.querySelectorAll('[data-theme-select]').forEach(el => {el.value = chosen;});
+}
+function changeTheme(choice) {
+  if (!THEME_MODES.has(choice)) return;
+  try {localStorage.setItem(THEME_KEY, choice);} catch {}
+  applyTheme(choice);
+}
+colorScheme?.addEventListener?.('change', () => {
+  if (themeChoice() === 'system') applyTheme('system');
+});
+function themeSelect() {
+  return `<label class="theme-control"><span>Aparência</span><select data-theme-select aria-label="Aparência do sistema"><option value="light">☀ Claro</option><option value="dark">☾ Escuro</option><option value="system">▣ Sistema</option></select></label>`;
+}
+applyTheme();
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({
@@ -34,8 +64,10 @@ function esc(value) {
   })[c]);
 }
 function cookieValue(name) {
-  const entry = document.cookie.split('; ').find(item => item.startsWith(`${name}=`));
-  return entry ? decodeURIComponent(entry.slice(name.length + 1)) : '';
+  try {
+    const entry = document.cookie.split('; ').find(item => item.startsWith(`${name}=`));
+    return entry ? decodeURIComponent(entry.slice(name.length + 1)) : '';
+  } catch { return ''; }
 }
 async function request(path, method = 'GET', data) {
   const headers = { Accept: 'application/json' };
@@ -91,7 +123,7 @@ function renderAuth() {
     <section class="auth-area"><div class="auth-box"><div class="brand">${brand}</div><div class="auth-kicker">♢</div>
       <h2>${heading}</h2><p>${subheading}</p><form class="form" id="form-auth">${fields}<button class="btn btn-primary btn-block" type="submit">${action} →</button></form>
       <div class="auth-bottom">${state.authMode === 'login' ? 'Ainda não tem uma conta? <button class="text-button" data-action="cadastro">Cadastre-se</button>' : 'Voltar ao login? <button class="text-button" data-action="login">Fazer login</button>'}</div>
-      <p class="auth-safe">◇ Sessão assinada por 8 horas · Cookie HTTP-only · SameSite Strict · credenciais protegidas</p></div></section></main>`;
+      ${themeSelect()}<p class="auth-safe">◇ Sessão assinada por 8 horas · Cookie HTTP-only · SameSite Strict · credenciais protegidas</p></div></section></main>`;
 }
 function selectedProject() { return state.projects.find(p => p.id === state.projectId); }
 function selectedVersion() { return state.versions.find(v => v.id === state.filter); }
@@ -139,88 +171,160 @@ function renderBoard() {
   }).join('');
   return `<div class="toolbar"><div><h2>Suas demandas</h2><p>Arraste os cards ou altere a coluna pelo seletor da tarefa.</p></div>${filter}</div>${counts}<div class="board-scroll"><div class="board">${body}</div></div>`;
 }
+
+function formatDateBR(value) {
+  if (!value) return 'Sem data definida';
+  return new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
+}
+function releaseText(versionId) {
+  const finished = state.tasks.filter(t => t.versao_id === versionId && t.status === 'concluido');
+  const described = finished.filter(t => t.resultado_entrega?.trim());
+  if (!described.length) return 'Nenhuma entrega documentada nesta versão. Ao concluir uma tarefa, registre "O que foi feito" para preencher o resumo.';
+  return described.map(t => `• ${t.titulo}: ${t.resultado_entrega.trim()}`).join('\n');
+}
+function releaseSelected() {
+  return state.versions.find(v => v.id === state.releaseSelectedId) || state.versions[0];
+}
 function renderVersions() {
-  return `<div class="toolbar"><div><h2>Versões do projeto</h2><p>Planeje lançamentos e acompanhe cada entrega.</p></div><button class="btn btn-primary" data-action="new-version">＋ Nova versão</button></div><section class="version-list">${state.versions.length ? state.versions.map(v => {
-    const label = versionStatuses[v.status] || v.status;
-    const cls = v.status === 'concluida' ? 'badge-green' : v.status === 'em_desenvolvimento' ? 'badge-purple' : 'badge-gray';
-    const date = v.data_lancamento ? new Date(`${v.data_lancamento}T12:00:00`).toLocaleDateString('pt-BR') : 'Sem data de lançamento';
-    return `<article class="version-row"><div class="version-icon version-color"${versionStyle(v.id)}>⑂</div><div class="version-name"><strong class="version-name-tag"${versionStyle(v.id)}>${esc(v.tag_versao)}</strong><small>${esc(date)}</small></div><span class="badge ${cls}">${esc(label)}</span><div class="version-progress"><div><span>Progresso</span><strong>${esc(v.progresso)}%</strong></div>${progressHtml(v.progresso)}</div><button class="icon-btn" data-action="edit-version" data-id="${esc(v.id)}" aria-label="Editar versão">✎</button><button class="btn btn-secondary" data-action="version-tasks" data-id="${esc(v.id)}">Ver tarefas →</button></article>`;
-  }).join('') : '<div class="empty-column" style="padding:60px">Nenhuma versão cadastrada. Crie a primeira para organizar os lançamentos.</div>'}</section>`;
+  const selected = releaseSelected();
+  const roadmap = state.versions.map(v => {
+    const name = versionStatuses[v.status] || v.status;
+    const active = selected?.id === v.id;
+    return `<button class="release-roadmap-item ${active?'active':''}" type="button" data-action="select-release" data-id="${esc(v.id)}" aria-pressed="${active}">
+       <span class="release-dot version-color"${versionStyle(v.id)}>⑂</span><span class="release-roadmap-main"><strong>${esc(v.tag_versao)}</strong><small>${esc(name)} · ${esc(formatDateBR(v.data_lancamento))}</small>${progressHtml(v.progresso)}</span><b>${pctAsText(v.progresso)}</b></button>`;
+  }).join('');
+  const checklist = selected ? state.checklist.filter(i=>i.versao_id === selected.id) : [];
+  const total = state.tasks.filter(t=>t.versao_id===selected?.id).length;
+  const done = state.tasks.filter(t=>t.versao_id===selected?.id && t.status==='concluido').length;
+  const completed = checklist.filter(i=>i.concluido).length;
+  const detail = selected ? `<div class="release-detail-head"><div><span class="overline">LANÇAMENTO</span><h3>${esc(selected.tag_versao)}</h3><p>${esc(versionStatuses[selected.status]||selected.status)} · ${esc(formatDateBR(selected.data_lancamento))}</p></div><button class="btn btn-secondary" data-action="edit-version" data-id="${esc(selected.id)}">✎ Editar</button></div>
+  <div class="release-summary-metrics"><div><strong>${pctAsText(selected.progresso)}</strong><small>Progresso</small></div><div><strong>${done}/${total}</strong><small>Tarefas concluídas</small></div><div><strong>${completed}/${checklist.length}</strong><small>Checklist</small></div></div>
+  <h4>Checklist de lançamento</h4>
+  <div class="release-checklist">${checklist.length?checklist.map(item=>`<div class="release-check-item"><label><input type="checkbox" data-checklist-toggle="${esc(item.id)}" ${item.concluido?'checked':''}><span>${esc(item.texto)}</span></label><button class="icon-btn" data-action="delete-checklist" data-id="${esc(item.id)}" aria-label="Excluir ${esc(item.texto)}" title="Excluir">✕</button></div>`).join(''):'<p class="muted small">Nenhum item cadastrado nesta versão.</p>'}</div>
+  <form id="form-checklist" class="release-add-check" aria-label="Adicionar item de checklist"><input type="hidden" name="versao_id" value="${esc(selected.id)}"><input class="field" name="texto" maxlength="180" required placeholder="Ex.: Validar testes de produção" aria-label="Novo item do checklist"><button class="btn btn-primary" type="submit">＋ Adicionar</button></form>
+  <h4>Resumo das entregas</h4><p class="release-summary-help">Gerado a partir das tarefas concluídas com o campo “O que foi feito”.</p><pre class="release-notes">${esc(releaseText(selected.id))}</pre>
+  <div class="release-actions"><button class="btn btn-secondary" data-action="copy-release" data-id="${esc(selected.id)}">Copiar resumo</button><button class="btn btn-primary" data-action="version-tasks" data-id="${esc(selected.id)}">Ver tarefas ↗</button></div>` : '<div class="overview-empty"><strong>Nenhuma versão criada</strong><p>Crie a primeira versão para planejar suas entregas.</p></div>';
+  return `<div class="toolbar"><div><h2>Planejamento de versões</h2><p>Roadmap, progresso, checklist e entregas documentadas.</p></div><button class="btn btn-primary" data-action="new-version">＋ Nova versão</button></div>
+    <div class="release-layout"><section class="release-roadmap" aria-label="Versões do projeto"><h3>Roadmap</h3>${roadmap||'<p class="small muted">Nenhuma versão cadastrada.</p>'}</section><section class="release-detail" aria-label="Detalhes da versão">${detail}</section></div>`;
 }
 function normalizarBusca(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
 }
 function projetosVisiveis() {
   const query = normalizarBusca(state.overviewQuery.trim());
-  const matched = state.projects.filter(p => normalizarBusca(`${p.nome} ${p.descricao || ''}`).includes(query));
+  const matched = state.projects.filter(p => (!state.onlyFavorites || p.favorito) && normalizarBusca(`${p.nome} ${p.descricao || ''}`).includes(query));
   return matched.sort((a, b) => {
+    if (Boolean(a.favorito) !== Boolean(b.favorito)) return a.favorito ? -1 : 1;
     if (state.overviewSort === 'progresso') return Number(b.progresso) - Number(a.progresso) || a.nome.localeCompare(b.nome, 'pt-BR');
     if (state.overviewSort === 'recentes') return new Date(b.criado_em) - new Date(a.criado_em);
     return a.nome.localeCompare(b.nome, 'pt-BR');
   });
 }
+function pctAsText(value) { return `${Math.max(0,Math.min(100,Number(value)||0)).toFixed(1).replace('.',',')}%`; }
+function dateLabel() { return new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date()); }
+function greeting() { const h=new Date().getHours(); return h<12?'Bom dia':h<18?'Boa tarde':'Boa noite'; }
+function projectColor(index) { return ['#1b9e7e','#8276e5','#4a8ce8','#e7a65c','#b47ac6','#3bafaa'][index%6]; }
+
 function renderOverviewCards() {
-  const projects = projetosVisiveis();
-  if (!projects.length) return `<div class="overview-empty"><span class="big-icon">◇</span><strong>${state.projects.length ? 'Nenhum projeto encontrado' : 'Seu espaço de trabalho está pronto'}</strong><p>${state.projects.length ? 'Experimente outro termo de pesquisa.' : 'Comece criando um projeto para acompanhar suas entregas.'}</p>${state.projects.length ? '' : '<button class="btn btn-primary" data-action="new-project">＋ Criar primeiro projeto</button>'}</div>`;
-  return projects.map((p, i) => {
-    const pct = Math.max(0, Math.min(100, Number(p.progresso) || 0));
-    const tarefas = Number(p.total_tarefas) || 0;
-    const concluidas = Number(p.concluidas) || 0;
-    const versoes = Number(p.total_versoes) || 0;
-    return `<button type="button" class="overview-card" data-action="select-project" data-id="${esc(p.id)}" style="--project-hue:${[159,223,277,37,190,326][state.projects.findIndex(x => x.id === p.id) % 6]}" aria-label="Abrir projeto ${esc(p.nome)}, ${pct.toFixed(1).replace('.', ',')} por cento concluído">
-      <div class="overview-card-top"><span class="overview-avatar" aria-hidden="true">▦</span><span class="overview-open" aria-hidden="true">Abrir projeto ↗</span></div>
-      <strong class="overview-card-title">${esc(p.nome)}</strong><span class="overview-card-desc">${esc(p.descricao || 'Projeto sem descrição cadastrada.')}</span>
-      <div class="overview-card-progress"><span>Progresso geral</span><strong>${pct.toFixed(1).replace('.', ',')}%</strong></div>
-      ${progressHtml(pct)}
-      <div class="overview-card-stats"><span><b>${tarefas}</b> tarefas</span><span><b>${concluidas}</b> concluídas</span><span><b>${versoes}</b> versões</span></div>
-    </button>`;
+  const projects=projetosVisiveis();
+  if(!projects.length) return `<div class="overview-empty"><span aria-hidden="true">◇</span><strong>${state.projects.length?'Nenhum projeto encontrado':'Seu espaço está pronto'}</strong><p>${state.projects.length?'Revise a busca ou desative o filtro de favoritos.':'Crie seu primeiro projeto para começar.'}</p>${state.projects.length?'':'<button class="btn btn-primary" data-action="new-project">＋ Criar projeto</button>'}</div>`;
+  return projects.map(p => {
+    const i=state.projects.findIndex(x=>x.id===p.id);
+    return `<article class="overview-card flow-project-card" style="--project-color:${projectColor(i)}">
+      <div class="project-card-top"><span class="project-card-mark" aria-hidden="true">▱</span><div class="project-card-top-actions"><span class="flow-pill">${Number(p.total_versoes)||0} ${(Number(p.total_versoes)||0)===1?'versão':'versões'}</span><button type="button" class="project-favorite ${p.favorito?'is-favorite':''}" data-action="toggle-favorite" data-id="${esc(p.id)}" aria-pressed="${p.favorito?'true':'false'}" title="${p.favorito?'Desfavoritar':'Favoritar'}" aria-label="${p.favorito?'Remover dos favoritos:':'Favoritar:'} ${esc(p.nome)}">${p.favorito?'★':'☆'}</button></div></div>
+      <h3 class="overview-card-title">${esc(p.nome)}</h3>
+      <p class="overview-card-desc">${esc(p.descricao || 'Sem descrição cadastrada.')}</p>
+      <div class="project-card-stat"><span>Progresso</span><strong>${pctAsText(p.progresso)}</strong></div>
+      ${progressHtml(p.progresso)}
+      <div class="project-card-bottom">${Number(p.total_tarefas)||0} tarefas · ${Number(p.concluidas)||0} concluídas <button type="button" class="project-open" data-action="select-project" data-id="${esc(p.id)}" aria-label="Abrir ${esc(p.nome)}">Abrir projeto ↗</button></div>
+    </article>`;
   }).join('');
 }
+function renderOverviewProjects() {
+  return `<div class="flow-section-header"><div><h2>Seus projetos <span class="count" id="overview-count">${projetosVisiveis().length}</span></h2><p>Organize tudo em um único lugar.</p></div>
+    <div class="overview-controls"><label class="overview-search-wrap"><span class="sr-only">Buscar projetos</span><input id="overview-search" class="overview-search" type="search" value="${esc(state.overviewQuery)}" placeholder="Buscar projetos..." autocomplete="off" aria-label="Buscar projetos"></label><label><span class="sr-only">Ordenar projetos</span><select id="overview-sort" class="filter" aria-label="Ordenar projetos"><option value="nome" ${state.overviewSort==='nome'?'selected':''}>Nome (A–Z)</option><option value="progresso" ${state.overviewSort==='progresso'?'selected':''}>Maior progresso</option><option value="recentes" ${state.overviewSort==='recentes'?'selected':''}>Mais recentes</option></select></label><label class="favorite-filter"><input id="overview-only-favorites" type="checkbox" ${state.onlyFavorites?'checked':''}> ★ Favoritos</label></div></div>
+    <div class="overview-grid" id="overview-grid">${renderOverviewCards()}</div>`;
+}
+function renderNextTasks() {
+  const project=selectedProject();
+  const tasks=[...state.tasks].filter(t=>t.status!=='concluido').sort((a,b)=>{
+    const ranks={em_revisao:0,em_andamento:1,a_fazer:2};return (ranks[a.status]??3)-(ranks[b.status]??3)||(a.ordem||0)-(b.ordem||0);
+  }).slice(0,4);
+  const list=project && tasks.length ? tasks.map(t=>`<button type="button" class="flow-next-task" data-action="edit-task" data-id="${esc(t.id)}"><span class="flow-check" aria-hidden="true">◯</span><span class="flow-next-copy"><strong>${esc(t.titulo)}</strong><small>${esc(columns.find(c=>c.id===t.status)?.name||'Tarefa')} · ${esc(taskTypes[t.tipo_tarefa]?.label||'Outros')}</small></span><span aria-hidden="true">›</span></button>`).join('') : `<p class="flow-empty-focus">${state.projects.length?'Sem tarefas em aberto neste projeto.':'Crie um projeto para começar suas tarefas.'}</p>`;
+  return `<aside class="flow-focus-card"><div class="flow-focus-heading"><div><h2>Próximas demandas</h2><p>${project?`Projeto: ${esc(project.nome)}`:'Seu fluxo de trabalho'}</p></div><span class="flow-pill">Em foco</span></div>
+    <div class="flow-next-list">${list}</div>
+    <div class="flow-shortcuts"><button class="flow-shortcut" data-action="new-project"><span aria-hidden="true">＋</span> Projeto</button><button class="flow-shortcut" data-action="quick-task"><span aria-hidden="true">▤</span> Tarefa</button><button class="flow-shortcut" data-action="quick-versions"><span aria-hidden="true">▦</span> Versões</button></div>
+    <p class="flow-focus-note">As demandas são do projeto selecionado. Não representam prazos ou prioridades definidos.</p>
+  </aside>`;
+}
 function renderOverview() {
-  const qtd = state.projects.length;
-  const progresso = qtd ? state.projects.reduce((acc,p)=>acc + Number(p.progresso || 0),0)/qtd : 0;
-  const tarefas = state.projects.reduce((acc,p)=>acc + Number(p.total_tarefas || 0),0);
-  const concluidas = state.projects.reduce((acc,p)=>acc + Number(p.concluidas || 0),0);
-  return `<header class="page-title overview-header"><div><div class="overline">Visão geral · Workspace</div><h1>Todos os projetos</h1><p>Acompanhe o andamento de cada projeto e acesse rapidamente suas entregas.</p></div><div class="title-actions"><button class="btn btn-primary" data-action="new-project">＋ Novo projeto</button></div></header>
-    <section class="metrics overview-metrics" aria-label="Indicadores de todos os projetos">
-      ${metric('PROJETOS', String(qtd), 'Projetos no seu workspace', '▦')}
-      ${metric('PROGRESSO MÉDIO', `${progresso.toFixed(1)}%`, 'Média dos projetos', '◈', true)}
-      ${metric('TOTAL DE TAREFAS', String(tarefas), 'Demandas de todos os projetos', '▤')}
-      ${metric('CONCLUÍDAS', String(concluidas), 'Entregas registradas', '✓')}
-    </section>
-    <section class="overview-section" aria-label="Lista de projetos">
-      <div class="overview-toolbar"><div><h2>Seus projetos <span class="count" id="overview-count">${qtd}</span></h2><p>Selecione um projeto para visualizar seu quadro e suas versões.</p></div><div class="overview-controls"><label class="overview-search-wrap"><span class="sr-only">Buscar projetos</span><input id="overview-search" class="overview-search" type="search" value="${esc(state.overviewQuery)}" placeholder="Buscar projeto..." autocomplete="off" aria-label="Buscar projetos"></label><label><span class="sr-only">Ordenar projetos</span><select id="overview-sort" class="filter" aria-label="Ordenar projetos"><option value="nome" ${state.overviewSort === 'nome' ? 'selected' : ''}>Nome (A–Z)</option><option value="progresso" ${state.overviewSort === 'progresso' ? 'selected' : ''}>Maior progresso</option><option value="recentes" ${state.overviewSort === 'recentes' ? 'selected' : ''}>Mais recentes</option></select></label></div></div>
-      <div class="overview-grid" id="overview-grid">${renderOverviewCards()}</div>
-    </section><p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
+  const qtd=state.projects.length;
+  const progresso=qtd?state.projects.reduce((acc,p)=>acc+Number(p.progresso||0),0)/qtd:0;
+  const tarefas=state.projects.reduce((acc,p)=>acc+Number(p.total_tarefas||0),0);
+  const concluidas=state.projects.reduce((acc,p)=>acc+Number(p.concluidas||0),0);
+  return `<div class="flow-overview">
+    <section class="flow-hero-row"><div class="flow-hero"><div class="flow-hero-bg" aria-hidden="true">◇</div><div class="flow-eyebrow">${esc(dateLabel())}</div><h1>${greeting()}! Seus projetos estão em movimento.</h1><p>Visualize as entregas, cuide das próximas demandas e acompanhe tudo em uma experiência mais simples.</p><button class="btn flow-hero-action" data-action="quick-task">＋ Criar uma tarefa</button></div>
+    <div class="flow-progress-card"><div class="flow-progress-head"><h2>Progresso geral</h2><span aria-hidden="true">↗</span></div><p>Média dos seus projetos</p><strong>${pctAsText(progresso)}</strong>${progressHtml(progresso)}<small>Progresso calculado pela API</small></div></section>
+    <section class="flow-stat-row" aria-label="Indicadores do workspace"><div class="flow-stat"><span class="flow-stat-icon" aria-hidden="true">▱</span><span><strong>${qtd}</strong><small>Projetos</small></span></div><div class="flow-stat"><span class="flow-stat-icon lilac" aria-hidden="true">▤</span><span><strong>${tarefas}</strong><small>Tarefas no workspace</small></span></div><div class="flow-stat"><span class="flow-stat-icon orange" aria-hidden="true">✓</span><span><strong>${concluidas}</strong><small>Entregas concluídas</small></span></div></section>
+    <section class="flow-work-grid" aria-label="Projetos e próximas demandas"><div class="flow-projects-panel">${renderOverviewProjects()}</div>${renderNextTasks()}</section>
+    <p class="foot-note">Progresso por etapa: A fazer 10% · Em andamento 40% · Em revisão 75% · Concluído 100%.</p></div>`;
 }
 function atualizarBuscaOverview() {
-  const grid = root.querySelector('#overview-grid');
-  if (grid) grid.innerHTML = renderOverviewCards();
-  const count = root.querySelector('#overview-count');
-  if (count) count.textContent = String(projetosVisiveis().length);
+  const grid=root.querySelector('#overview-grid');
+  if(grid) grid.innerHTML=renderOverviewCards();
+  const count=root.querySelector('#overview-count');
+  if(count) count.textContent=String(projetosVisiveis().length);
+}
+function renderProjectsPage() {
+  return `<header class="flow-page-heading"><div><span class="overline">MEUS PROJETOS</span><h1>Tudo que você está construindo</h1><p>Encontre e acompanhe cada projeto do seu workspace.</p></div><button class="btn btn-primary" data-action="new-project">＋ Novo projeto</button></header><section class="flow-projects-page">${renderOverviewProjects()}</section>`;
+}
+function renderTasksPage() {
+  const project=selectedProject();
+  const options=state.projects.map(p=>`<option value="${esc(p.id)}" ${p.id===state.projectId?'selected':''}>${esc(p.nome)}</option>`).join('');
+  const sorted=[...state.tasks].sort((a,b)=>columns.findIndex(c=>c.id===a.status)-columns.findIndex(c=>c.id===b.status)||(a.ordem||0)-(b.ordem||0));
+  const tasks=sorted.map(t=>{
+    const type=taskTypes[t.tipo_tarefa]||taskTypes.outros;
+    const status=columns.find(c=>c.id===t.status);
+    return `<article class="flow-list-task"><div><span class="flow-list-task-status" style="--dot:${status?.color||'#1c9a7e'}">${esc(status?.name||'A fazer')}</span><h3>${esc(t.titulo)}</h3><p>${esc(t.descricao||'Sem descrição')}</p><span class="task-kind" style="--type-hue:${type.hue}">${esc(type.label)}</span></div><button type="button" class="btn btn-secondary" data-action="edit-task" data-id="${esc(t.id)}">Editar</button></article>`;
+  }).join('');
+  return `<header class="flow-page-heading"><div><span class="overline">TAREFAS DO PROJETO</span><h1>Suas demandas</h1><p>Consulte e edite as tarefas por projeto, com todos os status.</p></div><button class="btn btn-primary" data-action="quick-task">＋ Nova tarefa</button></header>
+    <div class="flow-task-filter"><label>Projeto <select class="filter" id="workspace-project-switch">${options}</select></label><button class="btn btn-secondary" data-action="show-kanban">Ver quadro Kanban →</button></div>
+    <section class="flow-task-list" aria-label="Tarefas do projeto">${project?(tasks||'<div class="overview-empty"><strong>Nenhuma tarefa neste projeto</strong><p>Crie uma para começar.</p></div>'):'<div class="overview-empty"><strong>Nenhum projeto criado</strong><p>Crie um projeto para adicionar tarefas.</p></div>'}</section>`;
+}
+function renderAccountPage() {
+  return `<header class="flow-page-heading"><div><span class="overline">MINHA CONTA</span><h1>Seu espaço pessoal</h1><p>Informações da conta e acesso às configurações de segurança.</p></div></header>
+    <section class="flow-account-card"><div class="flow-account-identity"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div><h2>${esc(state.user.nome)}</h2><p>${esc(state.user.email)}</p></div></div><div class="flow-account-security"><span aria-hidden="true">◇</span><div><strong>Autenticação de dois fatores</strong><p>${state.user.mfa_ativado?'Google Authenticator ativado.':'Ainda não ativado. Recomendamos ativar para proteger sua conta.'}</p></div><span class="badge ${state.user.mfa_ativado?'badge-green':'badge-gray'}">${state.user.mfa_ativado?'Ativo':'Pendente'}</span></div><div class="flow-account-theme"><strong>Aparência do aplicativo</strong>${themeSelect()}<p>Claro, escuro ou a preferência do sistema operacional.</p></div><p class="flow-account-note">Sessão de navegador assinada por 8 horas · Cookie HttpOnly · SameSite Strict</p><div class="flow-account-actions"><button class="btn btn-primary" data-action="open-mfa">◇ Configurar segurança</button><button class="btn btn-secondary" data-action="logout">Sair da conta</button></div></section>`;
 }
 function renderDashboard() {
-  const project = selectedProject();
-  const overview = state.view === 'overview' || !project;
-  const opts = state.projects.map((p,i) => `<button class="project-option ${!overview && state.projectId === p.id ? 'selected' : ''}" data-action="select-project" data-id="${esc(p.id)}"><span class="project-dot" style="background:${['#74e7c4','#8ea8ff','#dfa9ef','#e9c07a'][i%4]}"></span><span>${esc(p.nome)}</span><small>${Math.round(p.progresso)}%</small></button>`).join('');
-  const mobileOpts = state.projects.map(p => `<button class="btn ${!overview && state.projectId === p.id ? 'btn-primary' : 'btn-secondary'}" data-action="select-project" data-id="${esc(p.id)}">${esc(p.nome)}</button>`).join('');
-  let content = renderOverview();
-  if (!overview) {
-    const done = state.tasks.filter(t => t.status === 'concluido').length;
-    content = `<header class="page-title"><div><div class="overline">Painel do projeto</div><h1>${esc(project.nome)}</h1><p>${esc(project.descricao || 'Organize as entregas e acompanhe o progresso em tempo real.')}</p></div><div class="title-actions"><button class="btn btn-secondary" data-action="show-overview">← Projetos</button><button class="btn btn-secondary" data-action="edit-project">⚙ Editar projeto</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
-      <section class="metrics" aria-label="Indicadores do projeto">
-        ${metric('PROGRESSO GERAL', `${Math.round(project.progresso)}%`, 'Média ponderada de todas as tarefas', '◈', true)}
-        ${metric('TOTAL DE TAREFAS', String(state.tasks.length), 'Demandas cadastradas', '▤')}
-        ${metric('CONCLUÍDAS', String(done), 'Entregas finalizadas', '✓')}
-        ${metric('VERSÕES', String(state.versions.length), 'Marcos de lançamento', '⑂')}
-      </section>
-      <nav class="tabs" aria-label="Visualização do projeto"><button class="tab ${state.tab === 'kanban' ? 'active' : ''}" data-action="show-kanban">▦ Quadro Kanban</button><button class="tab ${state.tab === 'versoes' ? 'active' : ''}" data-action="show-versions">⑂ Versões</button></nav>
-      ${state.tab === 'kanban' ? renderBoard() : renderVersions()}
-      <p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
+  const project=selectedProject();
+  const view=state.view;
+  const overview=view==='overview';
+  const projectView=view==='project';
+  const tasksView=view==='tasks';
+  let content=renderOverview();
+  if(view==='projects') content=renderProjectsPage();
+  if(view==='tasks') content=renderTasksPage();
+  if(view==='account') content=renderAccountPage();
+  if(projectView) {
+    if (!project) {content=renderProjectsPage();}
+    else {
+      const done=state.tasks.filter(t=>t.status==='concluido').length;
+      content=`<div class="flow-project-detail"><header class="flow-project-header"><div><span class="overline">WORKSPACE / PROJETO</span><h1>${esc(project.nome)}</h1><p>${esc(project.descricao||'Organize as entregas e acompanhe o progresso.')}</p></div><div class="flow-detail-actions"><button class="btn btn-secondary" data-action="show-projects">← Projetos</button><button class="btn btn-secondary" data-action="edit-project">⚙ Editar</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
+        <section class="flow-detail-summary" aria-label="Indicadores deste projeto"><div class="flow-detail-progress"><span>Progresso do projeto</span><strong>${pctAsText(project.progresso)}</strong>${progressHtml(project.progresso)}</div><div><strong>${state.tasks.length}</strong><small>Tarefas</small></div><div><strong>${done}</strong><small>Concluídas</small></div><div><strong>${state.versions.length}</strong><small>Versões</small></div></section>
+        <nav class="tabs" aria-label="Visualização do projeto"><button class="tab ${state.tab==='kanban'?'active':''}" data-action="show-kanban" ${state.tab==='kanban'?'aria-current="page"':''}>▦ Quadro Kanban</button><button class="tab ${state.tab==='versoes'?'active':''}" data-action="show-versions" ${state.tab==='versoes'?'aria-current="page"':''}>⑂ Versões</button></nav>
+        ${state.tab==='kanban'?renderBoard():renderVersions()}
+        <p class="foot-note">A fazer 10% · Em andamento 40% · Em revisão 75% · Concluído 100%. Progresso calculado pela API.</p></div>`;
+    }
   }
-  root.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand">${brand}</div><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button class="side-link ${overview ? 'selected' : ''}" data-action="show-overview"><span class="side-icon">▦</span> Visão geral</button><div class="sidebar-title sidebar-label"><span>MEUS PROJETOS</span><button class="icon-btn" data-action="new-project" aria-label="Criar projeto">＋</button></div><div class="sidebar-project-list">${opts || '<p class="muted small" style="padding:0 12px">Crie o primeiro projeto.</p>'}</div><div class="sidebar-bottom"><button class="side-link" data-action="open-mfa">◇ Segurança <span class="badge ${state.user.mfa_ativado ? 'badge-green' : 'badge-gray'}" style="margin-left:auto">${state.user.mfa_ativado ? 'Ativo' : '2FA'}</span></button><div class="sidebar-user"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div class="user-identity"><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></div><button class="icon-btn" data-action="logout" title="Sair" aria-label="Sair da conta">⇥</button></div></div></aside>
-    <main class="main"><div class="topbar"><div class="breadcrumb">Workspace &nbsp;/&nbsp; <strong>${overview ? 'Visão geral' : esc(project.nome)}</strong></div><div class="top-right">◇ Ambiente seguro <span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span></div></div><nav class="mobile-projects" aria-label="Selecionar projeto"><button class="btn ${overview ? 'btn-primary' : 'btn-secondary'}" data-action="show-overview">▦ Visão geral</button>${mobileOpts}<button class="btn btn-secondary" data-action="new-project">＋</button><button class="btn btn-secondary" data-action="open-mfa">◇</button><button class="btn btn-secondary" data-action="logout">Sair</button></nav><div class="content">${content}</div></main></div>
-    ${state.modal ? renderModal() : ''}`;
+  const nav=(action,label,icon,active)=>`<button type="button" class="flow-nav-item ${active?'selected':''}" data-action="${action}" ${active?'aria-current="page"':''}><span class="flow-nav-icon" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
+  const mobileNav=(action,label,icon,active)=>`<button type="button" class="flow-mobile-item ${active?'selected':''}" data-action="${action}" ${active?'aria-current="page"':''}><span class="flow-mobile-icon" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
+  root.innerHTML=`<div class="flow-shell"><aside class="flow-sidebar" aria-label="Menu principal"><div class="brand">${brand}</div><span class="flow-sidebar-caption">MENU PRINCIPAL</span>
+    <nav class="flow-side-nav" aria-label="Navegação principal">${nav('show-overview','Início','⌂',overview)}${nav('show-projects','Projetos','▱',view==='projects'||projectView)}${nav('show-tasks','Minhas tarefas','▤',tasksView)}${nav('show-account','Minha conta','♙',view==='account')}</nav>
+    <div class="flow-sidebar-footer"><div class="flow-tip"><strong>✧ Seu trabalho, mais leve</strong><p>Organize suas entregas e acompanhe seu progresso no seu ritmo.</p></div><button class="flow-sidebar-profile" data-action="show-account"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><span><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></span></button></div></aside>
+    <div class="flow-main-wrap"><header class="flow-topbar"><div class="flow-top-brand"><span class="flow-top-logo" aria-hidden="true">◇</span><strong>project <b>hub</b></strong><span class="flow-top-workspace">Workspace</span></div><div class="flow-top-right">${themeSelect()}<span class="flow-top-secure">◇ Ambiente seguro</span><button class="flow-top-avatar" data-action="show-account" aria-label="Minha conta">${esc(state.user.nome.slice(0,1).toUpperCase())}</button></div></header>
+    <main id="conteudo" class="flow-content">${content}</main></div></div>
+    <nav class="flow-bottom-nav" aria-label="Navegação mobile">${mobileNav('show-overview','Início','⌂',overview)}${mobileNav('show-projects','Projetos','▱',view==='projects'||projectView)}${mobileNav('show-tasks','Tarefas','▤',tasksView)}${mobileNav('show-account','Conta','♙',view==='account')}</nav>
+    ${state.modal?renderModal():''}`;
 }
 function modalShell(title, subtitle, body) {
   return `<div class="overlay" data-backdrop="1"><section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div><button class="icon-btn" data-action="close-modal" aria-label="Fechar">✕</button></div><div class="modal-body">${body}</div></section></div>`;
@@ -282,6 +386,7 @@ function render() {
   salvarPosicoesRolagem();
   if (state.user) { renderDashboard(); ajustarRolagemKanban(); }
   else renderAuth();
+  applyTheme();
 }
 window.addEventListener('resize', () => {
   salvarPosicoesRolagem();
@@ -289,20 +394,20 @@ window.addEventListener('resize', () => {
 });
 
 async function loadProject() {
-  if (!state.projectId) { state.versions=[]; state.tasks=[]; return; }
+  if (!state.projectId) { state.versions=[]; state.tasks=[]; state.checklist=[]; return; }
   const id = state.projectId;
-  const [project,versions,tasks] = await Promise.all([
-    request(`/api/v1/projetos/${id}`), request(`/api/v1/versoes?projeto_id=${id}`), request(`/api/v1/tarefas?projeto_id=${id}`),
+  const [project,versions,tasks,checklist] = await Promise.all([
+    request(`/api/v1/projetos/${id}`), request(`/api/v1/versoes?projeto_id=${id}`), request(`/api/v1/tarefas?projeto_id=${id}`), request(`/api/v1/checklists-versoes?projeto_id=${id}`),
   ]);
   if (state.projectId !== id) return;
-  state.versions=versions; state.tasks=tasks;
+  state.versions=versions; state.tasks=tasks; state.checklist=checklist;
   state.projects=state.projects.map(p=>p.id===id ? project : p);
 }
 async function loadWorkspace() {
   state.projects = await request('/api/v1/projetos');
   if (!state.projects.some(p => p.id === state.projectId)) state.projectId=state.projects[0]?.id || '';
-  if (state.view === 'project') await loadProject();
-  else { state.versions = []; state.tasks = []; }
+  if (state.projectId && state.view !== 'account' && state.view !== 'projects') await loadProject();
+  else { state.versions = []; state.tasks = []; state.checklist=[]; }
   render();
 }
 async function bootstrap() {
@@ -319,9 +424,27 @@ async function execute(action) {
     if (error.status === 401) { state.user=null; state.modal=null; render(); }
   } finally { state.busy=false; }
 }
-function openModal(type, item=null, status='a_fazer', order=100000) {
-  state.modal = { type, item, status, order }; state.mfaQr=null; state.mfaSecret=''; render();
+let focusBeforeModal = null;
+function closeModal() {
+  state.modal = null; render();
+  if (focusBeforeModal?.isConnected) focusBeforeModal.focus();
+  focusBeforeModal = null;
 }
+function openModal(type, item=null, status='a_fazer', order=100000) {
+  focusBeforeModal = document.activeElement;
+  state.modal = { type, item, status, order }; state.mfaQr=null; state.mfaSecret=''; render();
+  root.querySelector('.modal input:not([type=hidden]),.modal select,.modal textarea,.modal button')?.focus();
+}
+root.addEventListener('keydown', event=>{
+  if (!state.modal) return;
+  if (event.key === 'Escape') {event.preventDefault();closeModal();return;}
+  if (event.key !== 'Tab') return;
+  const modal = root.querySelector('.modal');
+  const nodes = [...(modal?.querySelectorAll('button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')||[])].filter(el=>el.getClientRects().length);
+  if (!nodes.length) return;
+  if (event.shiftKey && document.activeElement === nodes[0]) {event.preventDefault();nodes.at(-1).focus();}
+  else if (!event.shiftKey && document.activeElement === nodes.at(-1)) {event.preventDefault();nodes[0].focus();}
+});
 async function mutation(path, method, data) {
   await request(path,method,data); state.modal=null;
   await loadWorkspace(); notify('Alterações salvas com sucesso.',true);
@@ -341,12 +464,31 @@ async function moveTask(id, status, order) {
 
 root.addEventListener('click', event => {
   const backdrop = event.target.closest('[data-backdrop]');
-  if (backdrop && event.target === backdrop) { state.modal=null; render(); return; }
+  if (backdrop && event.target === backdrop) { closeModal(); return; }
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const action = button.dataset.action;
   if (['login','cadastro'].includes(action)) { state.authMode=action; render(); return; }
-  if (action === 'close-modal') { state.modal=null; render(); return; }
+  if (action === 'close-modal') { closeModal(); return; }
+
+if (action === 'toggle-favorite') return execute(async()=>{
+  const p=state.projects.find(x=>x.id===button.dataset.id);
+  if(!p) return;
+  await request(`/api/v1/projetos/${p.id}`, 'PATCH', {favorito: !p.favorito});
+  await loadWorkspace(); notify(p.favorito?'Favorito removido.':'Projeto adicionado aos favoritos.', true);
+});
+if (action === 'select-release') {state.releaseSelectedId=button.dataset.id;render();return;}
+if (action === 'copy-release') {
+  const v=state.versions.find(x=>x.id===button.dataset.id);
+  if (!v) return;
+  const text=`${v.tag_versao} — ${versionStatuses[v.status]||v.status}\n${releaseText(v.id)}`;
+  return execute(async()=>{if(!navigator.clipboard?.writeText) throw new Error('Seu navegador não permite copiar aqui.');await navigator.clipboard.writeText(text);notify('Resumo copiado.',true);});
+}
+if (action === 'delete-checklist') {
+  const item=state.checklist.find(x=>x.id===button.dataset.id);
+  if (!item || !window.confirm('Excluir este item de checklist?')) return;
+  return execute(async()=>{await request(`/api/v1/checklists-versoes/${item.id}`,'DELETE');await loadProject();render();notify('Item removido.',true);});
+}
   if (action === 'new-project') return openModal('project');
   if (action === 'edit-project') return openModal('project',selectedProject());
   if (action === 'new-version') return openModal('version');
@@ -354,7 +496,12 @@ root.addEventListener('click', event => {
   if (action === 'new-task') return openModal('task',null,button.dataset.status || 'a_fazer');
   if (action === 'edit-task') return openModal('task',state.tasks.find(t=>t.id===button.dataset.id));
   if (action === 'open-mfa') return openModal('mfa');
-  if (action === 'show-overview') { state.view='overview'; state.modal=null; render(); return; }
+  if (action === 'show-overview') { state.view='overview'; state.modal=null; execute(async()=>{await loadWorkspace();}); return; }
+  if (action === 'show-projects') { state.view='projects'; state.modal=null; render(); return; }
+  if (action === 'show-tasks') { state.view='tasks'; state.modal=null; execute(async()=>{await loadWorkspace();}); return; }
+  if (action === 'show-account') { state.view='account'; state.modal=null; render(); return; }
+  if (action === 'quick-task') { if (!state.projectId) return openModal('project'); state.view='project';state.tab='kanban';return execute(async()=>{await loadProject();openModal('task');}); }
+  if (action === 'quick-versions') { if (!state.projectId) return openModal('project'); state.view='project';state.tab='versoes';return execute(async()=>{await loadProject();render();}); }
   if (action === 'show-kanban') { state.view='project';state.tab='kanban';render();return; }
   if (action === 'show-versions') { state.view='project';state.tab='versoes';render();return; }
   if (action === 'select-project') {
@@ -386,6 +533,17 @@ root.addEventListener('input', event => {
 });
 root.addEventListener('change', event => {
   const element=event.target;
+
+if (element.matches('[data-theme-select]')) {changeTheme(element.value);return;}
+if (element.id === 'overview-only-favorites') {state.onlyFavorites=element.checked;atualizarBuscaOverview();return;}
+if (element.matches('[data-checklist-toggle]')) {
+  const id=element.dataset.checklistToggle;
+  return execute(async()=>{
+    await request(`/api/v1/checklists-versoes/${id}`,'PATCH',{concluido:element.checked});
+    await loadProject(); render();notify('Checklist atualizado.',true);
+  });
+}
+  if (element.id === 'workspace-project-switch') {state.projectId=element.value;state.filter='todas';execute(async()=>{await loadProject();render();});return;}
   if (element.id === 'filtro-versao') {state.filter=element.value;render();return;}
   if (element.id === 'overview-sort') { state.overviewSort=element.value; atualizarBuscaOverview(); return; }
   if (element.matches('#form-task select[name="status"]')) {
@@ -411,6 +569,11 @@ root.addEventListener('submit', event => {
       if (result.mfa_necessario) {state.authMode='mfa';render();return;}
       state.user=await request('/sessao/me');await loadWorkspace();return;
     }
+
+if (form.id==='form-checklist') {
+  await request('/api/v1/checklists-versoes','POST',{versao_id:values.versao_id,texto:values.texto});
+  await loadProject();render();notify('Item adicionado ao checklist.',true);return;
+}
     if (form.id==='form-project') {
       const item=state.modal?.item;
       return mutation(item?`/api/v1/projetos/${item.id}`:'/api/v1/projetos',item?'PATCH':'POST',{

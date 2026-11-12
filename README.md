@@ -252,3 +252,64 @@ Antes de publicar para acesso amplo: adicionar rate limiting distribuído a logi
 - Compatibilidade: clientes antigos que enviarem status `pendente` passam a receber
   HTTP 422. Atualize clientes de API antes do deploy em produção.
 - Dashboard e Kanban possuem CSS responsivo, navegação independente e cards de projeto.
+
+---
+
+## Flow Unificado — interface 01+02+03+04 e tema Claro/Escuro/Sistema
+
+Esta atualização do ProjectHub mantém o mesmo backend FastAPI, os cookies de sessão
+HttpOnly/CSRF, o 2FA, os quatro estados do Kanban e os pesos de progresso atuais
+(10/40/75/100). Não instala Next.js nem precisa de Docker.
+
+### Mudanças visíveis
+
+- Início: painel geral, indicadores reais da API, busca, ordenação, projetos favoritos e próximas demandas do projeto selecionado.
+- Projetos: cards com percentuais, acesso ao quadro, filtro de favoritos e layout responsivo.
+- Minhas tarefas: lista acessível com edição rápida e troca do projeto visualizado.
+- Quadro Kanban: quatro colunas, drag-and-drop, seletor de estado acessível,
+  cores por versão, tipos, observações e resumo do que foi feito. A rolagem
+  mantém até três cards visíveis por coluna.
+- Versões: roadmap, status, progresso, checklist persistido no Supabase e resumo
+  de entregas montado a partir das tarefas concluídas com `resultado_entrega`.
+- Conta e barra superior: seletor Claro/Escuro/Sistema, salvo no navegador em
+  `localStorage` (`projecthub_tema`); Sistema reage à preferência do dispositivo.
+
+### Migração 0006 no Supabase
+
+Cria `projetos.favorito BOOLEAN NOT NULL DEFAULT FALSE` e a tabela
+`itens_checklist_versao`, que usa FK `versoes.id ON DELETE CASCADE`.
+Nenhum projeto, versão ou tarefa antiga é excluído durante a atualização.
+
+**Preferência:** use Alembic para manter histórico consistente:
+
+```bash
+cd /opt/vercel/voltflare-gestor-projetos
+source .venv/bin/activate
+alembic current          # Deve informar 0005 antes do upgrade
+alembic upgrade head    # Aplica a revisão 0006
+alembic current          # Deve informar 0006
+```
+
+Confirme a URL de conexão do **Supabase de testes** antes do comando. Faça backup.
+Se a base foi atualizada anteriormente apenas pelo SQL Editor e não possui
+histórico de migrations consistente, use `sql/006_flow_unificado.sql` no banco
+correto, **sem executar também** a revisão Alembic no mesmo banco.
+
+### Testes no WSL
+
+```bash
+source .venv/bin/activate
+node --check app/static/app.js
+pytest -q -m "not postgres"
+uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Valide cadastro/login/2FA, temas, navegação, favoritos, tarefas, versões e o
+checklist com o Supabase de testes. No primeiro carregamento de tela, o tema
+segue o dispositivo; a escolha fica salva apenas nesse navegador.
+
+**Publicação:** primeiro aplicar migration `0006` no Supabase de produção,
+depois enviar o commit à branch `main` (aciona deploy na Vercel). Não colocar
+`.env` no Git nem trocar URLs de teste e produção. A autenticação e cookies
+continuam dependendo das variáveis atuais, inclusive `COOKIE_SECURE=true` em
+produção.

@@ -12,6 +12,7 @@ class ProjetoCriar(BaseModel):
 class ProjetoAtualizar(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=150)
     descricao: str | None = Field(default=None, max_length=10000)
+    favorito: bool | None = None
 
 
 class ProjetoSaida(BaseModel):
@@ -20,6 +21,7 @@ class ProjetoSaida(BaseModel):
     usuario_id: UUID
     nome: str
     descricao: str | None
+    favorito: bool = False
     criado_em: datetime
     atualizado_em: datetime
     progresso: float = 0
