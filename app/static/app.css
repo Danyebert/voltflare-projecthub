@@ -63,3 +63,44 @@
 @media(max-width:1200px){.shell{grid-template-columns:221px minmax(0,1fr)}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{min-height:127px}}
 @media(max-width:900px){.auth-layout{display:block}.auth-showcase{display:none}.auth-area{min-height:100vh}.auth-box .brand{display:flex;justify-content:center;margin-bottom:45px}.shell{display:block;padding-bottom:70px}.sidebar{position:fixed;left:0;right:0;top:auto;bottom:0;height:65px;z-index:50;flex-direction:row;align-items:center;justify-content:space-between;padding:8px 16px;border-right:0;border-top:1px solid #384962;overflow:visible}.sidebar .brand{margin:0;font-size:17px}.sidebar .brand-symbol{width:32px;height:32px}.sidebar-label,.sidebar-title,.sidebar-project-list,.sidebar-bottom>.side-link,.sidebar-user .user-identity,.sidebar-user>.icon-btn{display:none}.sidebar-bottom{margin:0;padding:0}.sidebar-user{border:0;padding:0}.sidebar>.side-link{width:45px;font-size:0}.sidebar>.side-link .side-icon{font-size:20px}.content{padding:25px 18px 42px}.topbar{padding:0 18px;height:63px}.page-title{flex-direction:column;align-items:flex-start}.title-actions{width:100%}.title-actions>.btn{flex:1}.mobile-projects{display:flex;gap:8px;overflow-x:auto;padding:13px 18px;border-bottom:1px solid #2b3a50}.mobile-projects .btn{min-height:34px;padding:7px 11px}.version-row{flex-wrap:wrap}.version-progress{width:100%;order:3}}
 @media(max-width:650px){.auth-area{padding:28px 21px}.auth-box h2{font-size:27px}.content{padding:22px 16px 45px}.top-right{display:none}.metrics{gap:9px;margin-top:22px}.metric{padding:15px;min-height:128px}.metric-head{font-size:9px;letter-spacing:0}.metric-number{font-size:30px}.metric-icon{width:26px;height:26px}.board-scroll{scroll-snap-type:x proximity;margin-right:-16px;padding-right:16px}.board{display:flex;min-width:0}.column{flex:0 0 min(85vw,335px);scroll-snap-align:start}.toolbar{flex-direction:column;align-items:start}.toolbar select{width:100%}.filter{width:100%}.form-row{grid-template-columns:1fr}.modal-head,.modal-body{padding:20px}.version-row .btn{width:100%}.page-title h1{font-size:27px}}
+
+/* --- ProjectHub Workspace: visão geral + 4 etapas --- */
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.content{max-width:2000px}
+.overview-header .title-actions{align-self:center}
+.overview-metrics{margin-bottom:28px}
+.overview-section{margin-top:30px}
+.overview-toolbar{display:flex;align-items:end;justify-content:space-between;gap:22px;flex-wrap:wrap;margin-bottom:19px}
+.overview-toolbar h2{font-size:20px;letter-spacing:-.4px;display:flex;align-items:center;gap:10px}
+.overview-toolbar p{font-size:12px;line-height:1.6;color:var(--muted);margin-top:7px}
+.overview-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.overview-search-wrap{min-width:min(100%,240px);flex:1}
+.overview-search{height:42px;width:100%;background:#17263b;border:1px solid #394b64;border-radius:10px;padding:10px 14px;color:var(--text);outline:none;font-size:12px}
+.overview-search::placeholder{color:#8ca1bb}
+.overview-search:focus{border-color:var(--mint);box-shadow:0 0 0 3px #74e7c41c}
+.overview-controls .filter{height:42px}
+.overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.overview-card{min-width:0;min-height:245px;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:20px;border-radius:15px;background:linear-gradient(155deg,#1a2940 0%,#141e31 90%);border:1px solid #344761;text-align:left;color:var(--text);box-shadow:0 9px 20px #0001;transition:transform .15s,border-color .15s,box-shadow .15s}
+.overview-card:hover,.overview-card:focus-visible{border-color:hsl(var(--project-hue) 63% 61%);box-shadow:0 15px 40px #0004;transform:translateY(-2px)}
+.overview-card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px}
+.overview-avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:hsl(var(--project-hue) 36% 24%);border:1px solid hsl(var(--project-hue) 45% 44%);color:hsl(var(--project-hue) 92% 78%);font-size:19px}
+.overview-open{font-size:11px;color:#90a6c4;font-weight:750}
+.overview-card-title{font-size:16px;font-weight:850;overflow-wrap:anywhere;line-height:1.35}
+.overview-card-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:34px;margin-top:6px;font-size:11px;line-height:1.55;color:#9dacbf;overflow-wrap:anywhere}
+.overview-card-progress{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:19px 0 8px;font-size:11px;color:#c0cee2}
+.overview-card-progress strong{font-size:20px;color:var(--mint)}
+.overview-card .track{height:7px}
+.overview-card .track>span{background:linear-gradient(90deg,hsl(var(--project-hue) 75% 66%),var(--mint))}
+.overview-card-stats{border-top:1px solid #344259;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:14px;margin-top:17px;font-size:10px;color:#91a5c0}
+.overview-card-stats b{color:#e5eeff;font-size:12px}
+.overview-empty{grid-column:1/-1;min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:35px;text-align:center;border:1px dashed #3d5067;border-radius:14px;color:#9bb0ce}
+.overview-empty strong{font-size:16px;color:#e6f4ff}.overview-empty p{font-size:12px}
+/* As quatro colunas dividem o quadro sem desperdiçar espaço horizontal. */
+.board{grid-template-columns:repeat(4,minmax(235px,1fr));min-width:980px;gap:14px}
+.column{min-height:300px}
+.board-scroll{scrollbar-width:thin;scrollbar-color:#54718a #142137}
+@media(min-width:1400px){.board{min-width:0;grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:1320px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-header .title-actions{align-self:auto}.overview-section{margin-top:20px}.overview-controls{width:100%}.overview-controls>*{flex:1}}
+@media(max-width:650px){.overview-grid{grid-template-columns:1fr;gap:12px}.overview-controls{display:grid;grid-template-columns:1fr;gap:9px}.overview-search-wrap{min-width:0}.overview-controls .filter{width:100%}.overview-card{min-height:210px;padding:17px}.overview-card-stats{gap:14px}.overview-metrics{margin-bottom:18px}.board{min-width:0;grid-template-columns:none}.column{flex:0 0 min(86vw,350px)}.overview-header .title-actions,.overview-header .btn{width:100%}}
+@media(prefers-reduced-motion:reduce){.overview-card{transition:none}.overview-card:hover{transform:none}}

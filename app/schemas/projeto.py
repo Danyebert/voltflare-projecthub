@@ -23,3 +23,6 @@ class ProjetoSaida(BaseModel):
     criado_em: datetime
     atualizado_em: datetime
     progresso: float = 0
+    total_tarefas: int = 0
+    concluidas: int = 0
+    total_versoes: int = 0

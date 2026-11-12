@@ -10,14 +10,14 @@ from app.core.security import usuario_atual
 from app.models.projeto import Projeto
 from app.models.usuario import Usuario
 from app.schemas.projeto import ProjetoAtualizar, ProjetoCriar, ProjetoSaida
-from app.services.progresso import progresso_projeto
+from app.services.progresso import resumo_projetos
 
 
 roteador = APIRouter(prefix="/projetos", tags=["Projetos"])
 
 
 def saida(sessao: Session, projeto: Projeto) -> ProjetoSaida:
-    return ProjetoSaida.model_validate(projeto).model_copy(update={"progresso": progresso_projeto(sessao, projeto.id)})
+    return ProjetoSaida.model_validate(projeto).model_copy(update=resumo_projetos(sessao, [projeto.id])[projeto.id])
 
 
 @roteador.get("", response_model=list[ProjetoSaida])
@@ -25,9 +25,10 @@ def listar(
     usuario: Usuario = Depends(usuario_atual), sessao: Session = Depends(obter_sessao),
 ):
     projetos = sessao.scalars(
-        select(Projeto).where(Projeto.usuario_id == usuario.id).order_by(Projeto.criado_em.desc()).limit(100)
+        select(Projeto).where(Projeto.usuario_id == usuario.id).order_by(Projeto.criado_em.desc())
     ).all()
-    return [saida(sessao, projeto) for projeto in projetos]
+    resumos = resumo_projetos(sessao, [projeto.id for projeto in projetos])
+    return [ProjetoSaida.model_validate(projeto).model_copy(update=resumos[projeto.id]) for projeto in projetos]
 
 
 @roteador.post("", response_model=ProjetoSaida, status_code=201)

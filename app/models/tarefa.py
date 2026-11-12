@@ -10,7 +10,6 @@ from app.models.base import Base
 
 
 class SituacaoTarefa(StrEnum):
-    pendente = "pendente"
     a_fazer = "a_fazer"
     em_andamento = "em_andamento"
     em_revisao = "em_revisao"

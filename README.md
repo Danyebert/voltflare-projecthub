@@ -41,7 +41,7 @@ ProjectHub-FastAPI/
 - Campo **Observação (opcional)** nas tarefas, além da descrição, exibido no card quando preenchido.
 - Relato opcional **O que foi feito** ao concluir uma tarefa; destaque no card concluído e edição posterior.
 - Seletor **Tipo de tarefa** (criação de tela, funcionalidade, bug, correção, melhoria, refatoração, integração, teste, documentação e outros), com etiqueta colorida no card e edição posterior.
-- Progresso calculado em tempo real: `0%`, `35%`, `75%`, `100%`.
+- Progresso calculado em tempo real: `10%` (A fazer), `40%` (Em andamento), `75%` (Em revisão), `100%` (Concluído).
 - Banco PostgreSQL em português com índices, relacionamentos, RLS, triggers e Alembic.
 
 ## Rodar no WSL usando Supabase de TESTE, sem Docker
@@ -234,3 +234,21 @@ Conforme orientação do Supabase, *Transaction pooler* porta 6543 atende funç�
 As sessões de navegador utilizam cookies `HttpOnly`, `SameSite=Strict` e `Secure` em produção, protegidos por cabeçalho CSRF nas operações mutáveis. O cookie de autenticação tem validade de 8 horas, sem renovação por atividade; a API Bearer mantém tokens de 30 minutos. Cada recurso valida o titular por `usuario_id`.
 
 Antes de publicar para acesso amplo: adicionar rate limiting distribuído a login/MFA/cadastro, recuperação segura do 2FA, testes de integração contra Supabase de teste com guarda rígida, logs/monitoramento e exercícios de backup/restauração.
+
+
+## Painel geral e quatro etapas (migração 0005)
+
+- Na **Visão geral**, cada projeto do usuário aparece como card navegável com progresso,
+  total de tarefas, concluídas e versões; os totais são agregados em duas consultas
+  SQL agrupadas, sem consultas por projeto no dashboard.
+- O Kanban agora usa somente `a_fazer`, `em_andamento`, `em_revisao`, `concluido`.
+- Novos pesos: **10% / 40% / 75% / 100%** (média aritmética por tarefa).
+- Todas as tarefas existentes em `pendente` passam a `a_fazer` na migração 0005.
+  A migração troca o enum do PostgreSQL, sem excluir tarefas, versões ou projetos;
+  a alteração requer bloqueio temporário da tabela.
+- Antes da publicação, aplicar `alembic upgrade head` no Supabase de **teste**, validar,
+  depois no de **produção**, com backup prévio. Não executar também o SQL manual
+  se o banco já utiliza Alembic.
+- Compatibilidade: clientes antigos que enviarem status `pendente` passam a receber
+  HTTP 422. Atualize clientes de API antes do deploy em produção.
+- Dashboard e Kanban possuem CSS responsivo, navegação independente e cards de projeto.

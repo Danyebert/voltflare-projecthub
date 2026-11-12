@@ -1,0 +1,540 @@
+diff --git a/README.md b/README.md
+index 8c8ed9b..231d360 100644
+--- a/README.md
++++ b/README.md
+@@ -41,7 +41,7 @@ ProjectHub-FastAPI/
+ - Campo **Observação (opcional)** nas tarefas, além da descrição, exibido no card quando preenchido.
+ - Relato opcional **O que foi feito** ao concluir uma tarefa; destaque no card concluído e edição posterior.
+ - Seletor **Tipo de tarefa** (criação de tela, funcionalidade, bug, correção, melhoria, refatoração, integração, teste, documentação e outros), com etiqueta colorida no card e edição posterior.
+-- Progresso calculado em tempo real: `0%`, `35%`, `75%`, `100%`.
++- Progresso calculado em tempo real: `10%` (A fazer), `40%` (Em andamento), `75%` (Em revisão), `100%` (Concluído).
+ - Banco PostgreSQL em português com índices, relacionamentos, RLS, triggers e Alembic.
+ 
+ ## Rodar no WSL usando Supabase de TESTE, sem Docker
+@@ -234,3 +234,21 @@ Conforme orientação do Supabase, *Transaction pooler* porta 6543 atende funç
+ As sessões de navegador utilizam cookies `HttpOnly`, `SameSite=Strict` e `Secure` em produção, protegidos por cabeçalho CSRF nas operações mutáveis. O cookie de autenticação tem validade de 8 horas, sem renovação por atividade; a API Bearer mantém tokens de 30 minutos. Cada recurso valida o titular por `usuario_id`.
+ 
+ Antes de publicar para acesso amplo: adicionar rate limiting distribuído a login/MFA/cadastro, recuperação segura do 2FA, testes de integração contra Supabase de teste com guarda rígida, logs/monitoramento e exercícios de backup/restauração.
++
++
++## Painel geral e quatro etapas (migração 0005)
++
++- Na **Visão geral**, cada projeto do usuário aparece como card navegável com progresso,
++  total de tarefas, concluídas e versões; os totais são agregados em duas consultas
++  SQL agrupadas, sem consultas por projeto no dashboard.
++- O Kanban agora usa somente `a_fazer`, `em_andamento`, `em_revisao`, `concluido`.
++- Novos pesos: **10% / 40% / 75% / 100%** (média aritmética por tarefa).
++- Todas as tarefas existentes em `pendente` passam a `a_fazer` na migração 0005.
++  A migração troca o enum do PostgreSQL, sem excluir tarefas, versões ou projetos;
++  a alteração requer bloqueio temporário da tabela.
++- Antes da publicação, aplicar `alembic upgrade head` no Supabase de **teste**, validar,
++  depois no de **produção**, com backup prévio. Não executar também o SQL manual
++  se o banco já utiliza Alembic.
++- Compatibilidade: clientes antigos que enviarem status `pendente` passam a receber
++  HTTP 422. Atualize clientes de API antes do deploy em produção.
++- Dashboard e Kanban possuem CSS responsivo, navegação independente e cards de projeto.
+diff --git a/alembic/versions/0005_quadro_quatro_etapas.py b/alembic/versions/0005_quadro_quatro_etapas.py
+new file mode 100644
+index 0000000..cd2e999
+--- /dev/null
++++ b/alembic/versions/0005_quadro_quatro_etapas.py
+@@ -0,0 +1,33 @@
++"""Kanban com quatro etapas; migração de pendente para a_fazer sem perder tarefas.
++
++Revision ID: 0005
++Revises: 0004
++"""
++from alembic import op
++
++revision = "0005"
++down_revision = "0004"
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    # Atualiza todas as tarefas existentes antes de eliminar o valor do ENUM.
++    op.execute("UPDATE public.tarefas SET status = 'a_fazer' WHERE status = 'pendente'")
++    op.execute("ALTER TYPE public.situacao_tarefa RENAME TO situacao_tarefa_antiga")
++    op.execute("CREATE TYPE public.situacao_tarefa AS ENUM ('a_fazer', 'em_andamento', 'em_revisao', 'concluido')")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status DROP DEFAULT")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status TYPE public.situacao_tarefa USING status::text::public.situacao_tarefa")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status SET DEFAULT 'a_fazer'::public.situacao_tarefa")
++    op.execute("DROP TYPE public.situacao_tarefa_antiga")
++    op.execute("COMMENT ON TYPE public.situacao_tarefa IS 'Etapas do Kanban: a fazer, em andamento, em revisão e concluído'")
++
++
++def downgrade():
++    # Reintroduz o valor histórico, mas não retorna tarefas ao estado antigo.
++    op.execute("ALTER TYPE public.situacao_tarefa RENAME TO situacao_tarefa_nova")
++    op.execute("CREATE TYPE public.situacao_tarefa AS ENUM ('pendente', 'a_fazer', 'em_andamento', 'em_revisao', 'concluido')")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status DROP DEFAULT")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status TYPE public.situacao_tarefa USING status::text::public.situacao_tarefa")
++    op.execute("ALTER TABLE public.tarefas ALTER COLUMN status SET DEFAULT 'a_fazer'::public.situacao_tarefa")
++    op.execute("DROP TYPE public.situacao_tarefa_nova")
+diff --git a/app/api/v1/projetos.py b/app/api/v1/projetos.py
+index 09f2683..d290177 100644
+--- a/app/api/v1/projetos.py
++++ b/app/api/v1/projetos.py
+@@ -10,14 +10,14 @@ from app.core.security import usuario_atual
+ from app.models.projeto import Projeto
+ from app.models.usuario import Usuario
+ from app.schemas.projeto import ProjetoAtualizar, ProjetoCriar, ProjetoSaida
+-from app.services.progresso import progresso_projeto
++from app.services.progresso import resumo_projetos
+ 
+ 
+ roteador = APIRouter(prefix="/projetos", tags=["Projetos"])
+ 
+ 
+ def saida(sessao: Session, projeto: Projeto) -> ProjetoSaida:
+-    return ProjetoSaida.model_validate(projeto).model_copy(update={"progresso": progresso_projeto(sessao, projeto.id)})
++    return ProjetoSaida.model_validate(projeto).model_copy(update=resumo_projetos(sessao, [projeto.id])[projeto.id])
+ 
+ 
+ @roteador.get("", response_model=list[ProjetoSaida])
+@@ -25,9 +25,10 @@ def listar(
+     usuario: Usuario = Depends(usuario_atual), sessao: Session = Depends(obter_sessao),
+ ):
+     projetos = sessao.scalars(
+-        select(Projeto).where(Projeto.usuario_id == usuario.id).order_by(Projeto.criado_em.desc()).limit(100)
++        select(Projeto).where(Projeto.usuario_id == usuario.id).order_by(Projeto.criado_em.desc())
+     ).all()
+-    return [saida(sessao, projeto) for projeto in projetos]
++    resumos = resumo_projetos(sessao, [projeto.id for projeto in projetos])
++    return [ProjetoSaida.model_validate(projeto).model_copy(update=resumos[projeto.id]) for projeto in projetos]
+ 
+ 
+ @roteador.post("", response_model=ProjetoSaida, status_code=201)
+diff --git a/app/models/tarefa.py b/app/models/tarefa.py
+index dfce099..0b5cc9d 100644
+--- a/app/models/tarefa.py
++++ b/app/models/tarefa.py
+@@ -10,7 +10,6 @@ from app.models.base import Base
+ 
+ 
+ class SituacaoTarefa(StrEnum):
+-    pendente = "pendente"
+     a_fazer = "a_fazer"
+     em_andamento = "em_andamento"
+     em_revisao = "em_revisao"
+diff --git a/app/schemas/projeto.py b/app/schemas/projeto.py
+index 382e212..3975073 100644
+--- a/app/schemas/projeto.py
++++ b/app/schemas/projeto.py
+@@ -23,3 +23,6 @@ class ProjetoSaida(BaseModel):
+     criado_em: datetime
+     atualizado_em: datetime
+     progresso: float = 0
++    total_tarefas: int = 0
++    concluidas: int = 0
++    total_versoes: int = 0
+diff --git a/app/services/progresso.py b/app/services/progresso.py
+index 37f2e93..340cd36 100644
+--- a/app/services/progresso.py
++++ b/app/services/progresso.py
+@@ -2,16 +2,15 @@ from collections.abc import Iterable
+ from decimal import Decimal, ROUND_HALF_UP
+ from uuid import UUID
+ 
+-from sqlalchemy import select
++from sqlalchemy import func, select
+ from sqlalchemy.orm import Session
+ 
+ from app.models.tarefa import SituacaoTarefa, Tarefa
+ 
+ 
+ PESOS = {
+-    SituacaoTarefa.pendente: Decimal("0"),
+-    SituacaoTarefa.a_fazer: Decimal("0"),
+-    SituacaoTarefa.em_andamento: Decimal("35"),
++    SituacaoTarefa.a_fazer: Decimal("10"),
++    SituacaoTarefa.em_andamento: Decimal("40"),
+     SituacaoTarefa.em_revisao: Decimal("75"),
+     SituacaoTarefa.concluido: Decimal("100"),
+ }
+@@ -34,3 +33,39 @@ def progresso_projeto(sessao: Session, projeto_id: UUID) -> float:
+ def progresso_versao(sessao: Session, versao_id: UUID) -> float:
+     estados = sessao.scalars(select(Tarefa.status).where(Tarefa.versao_id == versao_id)).all()
+     return calcular_percentual(estados)
++
++
++def resumo_projetos(sessao: Session, projeto_ids: Iterable[UUID]) -> dict[UUID, dict]:
++    """Consulta agrupada: evita buscas N+1 ao listar projetos no dashboard."""
++    from app.models.versao import Versao
++
++    ids = list(projeto_ids)
++    if not ids:
++        return {}
++    dados = {id_: {"progresso": 0.0, "total_tarefas": 0, "concluidas": 0, "total_versoes": 0} for id_ in ids}
++    contagens = {id_: {} for id_ in ids}
++    for projeto_id, status, qtd in sessao.execute(
++        select(Tarefa.projeto_id, Tarefa.status, func.count(Tarefa.id))
++        .where(Tarefa.projeto_id.in_(ids))
++        .group_by(Tarefa.projeto_id, Tarefa.status)
++    ):
++        if projeto_id not in dados:
++            continue
++        qtd = int(qtd)
++        dados[projeto_id]["total_tarefas"] += qtd
++        if status == SituacaoTarefa.concluido:
++            dados[projeto_id]["concluidas"] += qtd
++        contagens[projeto_id][status] = qtd
++    for projeto_id, qtd in sessao.execute(
++        select(Versao.projeto_id, func.count(Versao.id))
++        .where(Versao.projeto_id.in_(ids))
++        .group_by(Versao.projeto_id)
++    ):
++        if projeto_id in dados:
++            dados[projeto_id]["total_versoes"] = int(qtd)
++    for id_, contagem in contagens.items():
++        total = dados[id_]["total_tarefas"]
++        if total:
++            media = sum(PESOS[situacao] * qtd for situacao, qtd in contagem.items()) / Decimal(total)
++            dados[id_]["progresso"] = float(media.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
++    return dados
+diff --git a/app/static/app.css b/app/static/app.css
+index c3b31f9..384ee41 100644
+--- a/app/static/app.css
++++ b/app/static/app.css
+@@ -63,3 +63,44 @@
+ @media(max-width:1200px){.shell{grid-template-columns:221px minmax(0,1fr)}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{min-height:127px}}
+ @media(max-width:900px){.auth-layout{display:block}.auth-showcase{display:none}.auth-area{min-height:100vh}.auth-box .brand{display:flex;justify-content:center;margin-bottom:45px}.shell{display:block;padding-bottom:70px}.sidebar{position:fixed;left:0;right:0;top:auto;bottom:0;height:65px;z-index:50;flex-direction:row;align-items:center;justify-content:space-between;padding:8px 16px;border-right:0;border-top:1px solid #384962;overflow:visible}.sidebar .brand{margin:0;font-size:17px}.sidebar .brand-symbol{width:32px;height:32px}.sidebar-label,.sidebar-title,.sidebar-project-list,.sidebar-bottom>.side-link,.sidebar-user .user-identity,.sidebar-user>.icon-btn{display:none}.sidebar-bottom{margin:0;padding:0}.sidebar-user{border:0;padding:0}.sidebar>.side-link{width:45px;font-size:0}.sidebar>.side-link .side-icon{font-size:20px}.content{padding:25px 18px 42px}.topbar{padding:0 18px;height:63px}.page-title{flex-direction:column;align-items:flex-start}.title-actions{width:100%}.title-actions>.btn{flex:1}.mobile-projects{display:flex;gap:8px;overflow-x:auto;padding:13px 18px;border-bottom:1px solid #2b3a50}.mobile-projects .btn{min-height:34px;padding:7px 11px}.version-row{flex-wrap:wrap}.version-progress{width:100%;order:3}}
+ @media(max-width:650px){.auth-area{padding:28px 21px}.auth-box h2{font-size:27px}.content{padding:22px 16px 45px}.top-right{display:none}.metrics{gap:9px;margin-top:22px}.metric{padding:15px;min-height:128px}.metric-head{font-size:9px;letter-spacing:0}.metric-number{font-size:30px}.metric-icon{width:26px;height:26px}.board-scroll{scroll-snap-type:x proximity;margin-right:-16px;padding-right:16px}.board{display:flex;min-width:0}.column{flex:0 0 min(85vw,335px);scroll-snap-align:start}.toolbar{flex-direction:column;align-items:start}.toolbar select{width:100%}.filter{width:100%}.form-row{grid-template-columns:1fr}.modal-head,.modal-body{padding:20px}.version-row .btn{width:100%}.page-title h1{font-size:27px}}
++
++/* --- ProjectHub Workspace: visão geral + 4 etapas --- */
++.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
++.content{max-width:2000px}
++.overview-header .title-actions{align-self:center}
++.overview-metrics{margin-bottom:28px}
++.overview-section{margin-top:30px}
++.overview-toolbar{display:flex;align-items:end;justify-content:space-between;gap:22px;flex-wrap:wrap;margin-bottom:19px}
++.overview-toolbar h2{font-size:20px;letter-spacing:-.4px;display:flex;align-items:center;gap:10px}
++.overview-toolbar p{font-size:12px;line-height:1.6;color:var(--muted);margin-top:7px}
++.overview-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
++.overview-search-wrap{min-width:min(100%,240px);flex:1}
++.overview-search{height:42px;width:100%;background:#17263b;border:1px solid #394b64;border-radius:10px;padding:10px 14px;color:var(--text);outline:none;font-size:12px}
++.overview-search::placeholder{color:#8ca1bb}
++.overview-search:focus{border-color:var(--mint);box-shadow:0 0 0 3px #74e7c41c}
++.overview-controls .filter{height:42px}
++.overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
++.overview-card{min-width:0;min-height:245px;display:flex;flex-direction:column;align-items:stretch;gap:0;padding:20px;border-radius:15px;background:linear-gradient(155deg,#1a2940 0%,#141e31 90%);border:1px solid #344761;text-align:left;color:var(--text);box-shadow:0 9px 20px #0001;transition:transform .15s,border-color .15s,box-shadow .15s}
++.overview-card:hover,.overview-card:focus-visible{border-color:hsl(var(--project-hue) 63% 61%);box-shadow:0 15px 40px #0004;transform:translateY(-2px)}
++.overview-card-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px}
++.overview-avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:hsl(var(--project-hue) 36% 24%);border:1px solid hsl(var(--project-hue) 45% 44%);color:hsl(var(--project-hue) 92% 78%);font-size:19px}
++.overview-open{font-size:11px;color:#90a6c4;font-weight:750}
++.overview-card-title{font-size:16px;font-weight:850;overflow-wrap:anywhere;line-height:1.35}
++.overview-card-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:34px;margin-top:6px;font-size:11px;line-height:1.55;color:#9dacbf;overflow-wrap:anywhere}
++.overview-card-progress{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:19px 0 8px;font-size:11px;color:#c0cee2}
++.overview-card-progress strong{font-size:20px;color:var(--mint)}
++.overview-card .track{height:7px}
++.overview-card .track>span{background:linear-gradient(90deg,hsl(var(--project-hue) 75% 66%),var(--mint))}
++.overview-card-stats{border-top:1px solid #344259;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:14px;margin-top:17px;font-size:10px;color:#91a5c0}
++.overview-card-stats b{color:#e5eeff;font-size:12px}
++.overview-empty{grid-column:1/-1;min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:35px;text-align:center;border:1px dashed #3d5067;border-radius:14px;color:#9bb0ce}
++.overview-empty strong{font-size:16px;color:#e6f4ff}.overview-empty p{font-size:12px}
++/* As quatro colunas dividem o quadro sem desperdiçar espaço horizontal. */
++.board{grid-template-columns:repeat(4,minmax(235px,1fr));min-width:980px;gap:14px}
++.column{min-height:300px}
++.board-scroll{scrollbar-width:thin;scrollbar-color:#54718a #142137}
++@media(min-width:1400px){.board{min-width:0;grid-template-columns:repeat(4,minmax(0,1fr))}}
++@media(max-width:1320px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
++@media(max-width:900px){.overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-header .title-actions{align-self:auto}.overview-section{margin-top:20px}.overview-controls{width:100%}.overview-controls>*{flex:1}}
++@media(max-width:650px){.overview-grid{grid-template-columns:1fr;gap:12px}.overview-controls{display:grid;grid-template-columns:1fr;gap:9px}.overview-search-wrap{min-width:0}.overview-controls .filter{width:100%}.overview-card{min-height:210px;padding:17px}.overview-card-stats{gap:14px}.overview-metrics{margin-bottom:18px}.board{min-width:0;grid-template-columns:none}.column{flex:0 0 min(86vw,350px)}.overview-header .title-actions,.overview-header .btn{width:100%}}
++@media(prefers-reduced-motion:reduce){.overview-card{transition:none}.overview-card:hover{transform:none}}
+diff --git a/app/static/app.js b/app/static/app.js
+index 2ee7b42..4cdb9e1 100644
+--- a/app/static/app.js
++++ b/app/static/app.js
+@@ -3,7 +3,6 @@
+ 
+ const root = document.getElementById('app');
+ const columns = [
+-  { id: 'pendente', name: 'Pendente', color: '#95a4bb' },
+   { id: 'a_fazer', name: 'A fazer', color: '#79a8fa' },
+   { id: 'em_andamento', name: 'Em andamento', color: '#b39cff' },
+   { id: 'em_revisao', name: 'Em revisão', color: '#f2c16e' },
+@@ -26,7 +25,7 @@ const taskTypes = {
+ const versionHues = [265, 171, 38, 338, 212, 94, 18, 190, 310, 237, 145, 8];
+ const state = {
+   user: null, authMode: 'login', projects: [], projectId: '', versions: [], tasks: [],
+-  tab: 'kanban', filter: 'todas', modal: null, mfaQr: null, mfaSecret: '', busy: false,
++  view: 'overview', tab: 'kanban', filter: 'todas', overviewQuery: '', overviewSort: 'nome', modal: null, mfaQr: null, mfaSecret: '', busy: false,
+ };
+ 
+ function esc(value) {
+@@ -118,7 +117,7 @@ function renderBoard() {
+   const tasks = filteredTasks();
+   const version = selectedVersion();
+   const pct = version ? version.progresso : selectedProject()?.progresso ?? 0;
+-  const counts = `<div class="summary"><span><b>${tasks.length}</b> tarefas no quadro</span><span><b>${tasks.filter(t => t.status === 'concluido').length}</b> concluídas</span><span>Progresso: <b>${esc(pct)}%</b></span></div>`;
++  const counts = `<div class="summary"><span><b>${tasks.length}</b> tarefas no quadro</span><span><b>${tasks.filter(t => t.status === 'concluido').length}</b> concluídas</span><span>${version ? 'Progresso da versão' : 'Progresso do projeto'}: <b>${esc(pct)}%</b></span></div>`;
+   const filter = `<select class="filter" id="filtro-versao" aria-label="Filtrar tarefas por versão"><option value="todas" ${state.filter === 'todas' ? 'selected' : ''}>Todas as versões</option><option value="sem" ${state.filter === 'sem' ? 'selected' : ''}>Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${state.filter === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select>`;
+   const body = columns.map(col => {
+     const items = tasks.filter(t => t.status === col.id).sort((a,b) => a.ordem - b.ordem);
+@@ -148,14 +147,67 @@ function renderVersions() {
+     return `<article class="version-row"><div class="version-icon version-color"${versionStyle(v.id)}>⑂</div><div class="version-name"><strong class="version-name-tag"${versionStyle(v.id)}>${esc(v.tag_versao)}</strong><small>${esc(date)}</small></div><span class="badge ${cls}">${esc(label)}</span><div class="version-progress"><div><span>Progresso</span><strong>${esc(v.progresso)}%</strong></div>${progressHtml(v.progresso)}</div><button class="icon-btn" data-action="edit-version" data-id="${esc(v.id)}" aria-label="Editar versão">✎</button><button class="btn btn-secondary" data-action="version-tasks" data-id="${esc(v.id)}">Ver tarefas →</button></article>`;
+   }).join('') : '<div class="empty-column" style="padding:60px">Nenhuma versão cadastrada. Crie a primeira para organizar os lançamentos.</div>'}</section>`;
+ }
++function normalizarBusca(value) {
++  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
++}
++function projetosVisiveis() {
++  const query = normalizarBusca(state.overviewQuery.trim());
++  const matched = state.projects.filter(p => normalizarBusca(`${p.nome} ${p.descricao || ''}`).includes(query));
++  return matched.sort((a, b) => {
++    if (state.overviewSort === 'progresso') return Number(b.progresso) - Number(a.progresso) || a.nome.localeCompare(b.nome, 'pt-BR');
++    if (state.overviewSort === 'recentes') return new Date(b.criado_em) - new Date(a.criado_em);
++    return a.nome.localeCompare(b.nome, 'pt-BR');
++  });
++}
++function renderOverviewCards() {
++  const projects = projetosVisiveis();
++  if (!projects.length) return `<div class="overview-empty"><span class="big-icon">◇</span><strong>${state.projects.length ? 'Nenhum projeto encontrado' : 'Seu espaço de trabalho está pronto'}</strong><p>${state.projects.length ? 'Experimente outro termo de pesquisa.' : 'Comece criando um projeto para acompanhar suas entregas.'}</p>${state.projects.length ? '' : '<button class="btn btn-primary" data-action="new-project">＋ Criar primeiro projeto</button>'}</div>`;
++  return projects.map((p, i) => {
++    const pct = Math.max(0, Math.min(100, Number(p.progresso) || 0));
++    const tarefas = Number(p.total_tarefas) || 0;
++    const concluidas = Number(p.concluidas) || 0;
++    const versoes = Number(p.total_versoes) || 0;
++    return `<button type="button" class="overview-card" data-action="select-project" data-id="${esc(p.id)}" style="--project-hue:${[159,223,277,37,190,326][state.projects.findIndex(x => x.id === p.id) % 6]}" aria-label="Abrir projeto ${esc(p.nome)}, ${pct.toFixed(1).replace('.', ',')} por cento concluído">
++      <div class="overview-card-top"><span class="overview-avatar" aria-hidden="true">▦</span><span class="overview-open" aria-hidden="true">Abrir projeto ↗</span></div>
++      <strong class="overview-card-title">${esc(p.nome)}</strong><span class="overview-card-desc">${esc(p.descricao || 'Projeto sem descrição cadastrada.')}</span>
++      <div class="overview-card-progress"><span>Progresso geral</span><strong>${pct.toFixed(1).replace('.', ',')}%</strong></div>
++      ${progressHtml(pct)}
++      <div class="overview-card-stats"><span><b>${tarefas}</b> tarefas</span><span><b>${concluidas}</b> concluídas</span><span><b>${versoes}</b> versões</span></div>
++    </button>`;
++  }).join('');
++}
++function renderOverview() {
++  const qtd = state.projects.length;
++  const progresso = qtd ? state.projects.reduce((acc,p)=>acc + Number(p.progresso || 0),0)/qtd : 0;
++  const tarefas = state.projects.reduce((acc,p)=>acc + Number(p.total_tarefas || 0),0);
++  const concluidas = state.projects.reduce((acc,p)=>acc + Number(p.concluidas || 0),0);
++  return `<header class="page-title overview-header"><div><div class="overline">Visão geral · Workspace</div><h1>Todos os projetos</h1><p>Acompanhe o andamento de cada projeto e acesse rapidamente suas entregas.</p></div><div class="title-actions"><button class="btn btn-primary" data-action="new-project">＋ Novo projeto</button></div></header>
++    <section class="metrics overview-metrics" aria-label="Indicadores de todos os projetos">
++      ${metric('PROJETOS', String(qtd), 'Projetos no seu workspace', '▦')}
++      ${metric('PROGRESSO MÉDIO', `${progresso.toFixed(1)}%`, 'Média dos projetos', '◈', true)}
++      ${metric('TOTAL DE TAREFAS', String(tarefas), 'Demandas de todos os projetos', '▤')}
++      ${metric('CONCLUÍDAS', String(concluidas), 'Entregas registradas', '✓')}
++    </section>
++    <section class="overview-section" aria-label="Lista de projetos">
++      <div class="overview-toolbar"><div><h2>Seus projetos <span class="count" id="overview-count">${qtd}</span></h2><p>Selecione um projeto para visualizar seu quadro e suas versões.</p></div><div class="overview-controls"><label class="overview-search-wrap"><span class="sr-only">Buscar projetos</span><input id="overview-search" class="overview-search" type="search" value="${esc(state.overviewQuery)}" placeholder="Buscar projeto..." autocomplete="off" aria-label="Buscar projetos"></label><label><span class="sr-only">Ordenar projetos</span><select id="overview-sort" class="filter" aria-label="Ordenar projetos"><option value="nome" ${state.overviewSort === 'nome' ? 'selected' : ''}>Nome (A–Z)</option><option value="progresso" ${state.overviewSort === 'progresso' ? 'selected' : ''}>Maior progresso</option><option value="recentes" ${state.overviewSort === 'recentes' ? 'selected' : ''}>Mais recentes</option></select></label></div></div>
++      <div class="overview-grid" id="overview-grid">${renderOverviewCards()}</div>
++    </section><p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
++}
++function atualizarBuscaOverview() {
++  const grid = root.querySelector('#overview-grid');
++  if (grid) grid.innerHTML = renderOverviewCards();
++  const count = root.querySelector('#overview-count');
++  if (count) count.textContent = String(projetosVisiveis().length);
++}
+ function renderDashboard() {
+   const project = selectedProject();
+-  const opts = state.projects.map((p,i) => `<button class="project-option ${state.projectId === p.id ? 'selected' : ''}" data-action="select-project" data-id="${esc(p.id)}"><span class="project-dot" style="background:${['#74e7c4','#8ea8ff','#dfa9ef','#e9c07a'][i%4]}"></span><span>${esc(p.nome)}</span><small>${Math.round(p.progresso)}%</small></button>`).join('');
+-  const mobileOpts = state.projects.map(p => `<button class="btn ${state.projectId === p.id ? 'btn-primary' : 'btn-secondary'}" data-action="select-project" data-id="${esc(p.id)}">${esc(p.nome)}</button>`).join('');
+-  let content = '<section class="welcome"><div class="big-icon">▦</div><div class="overline">Seu workspace está pronto</div><h1>Todo grande projeto começa aqui.</h1><p>Crie o primeiro projeto para organizar versões, tarefas e acompanhar seu progresso.</p><button class="btn btn-primary" data-action="new-project">＋ Criar primeiro projeto</button></section>';
+-  if (project) {
++  const overview = state.view === 'overview' || !project;
++  const opts = state.projects.map((p,i) => `<button class="project-option ${!overview && state.projectId === p.id ? 'selected' : ''}" data-action="select-project" data-id="${esc(p.id)}"><span class="project-dot" style="background:${['#74e7c4','#8ea8ff','#dfa9ef','#e9c07a'][i%4]}"></span><span>${esc(p.nome)}</span><small>${Math.round(p.progresso)}%</small></button>`).join('');
++  const mobileOpts = state.projects.map(p => `<button class="btn ${!overview && state.projectId === p.id ? 'btn-primary' : 'btn-secondary'}" data-action="select-project" data-id="${esc(p.id)}">${esc(p.nome)}</button>`).join('');
++  let content = renderOverview();
++  if (!overview) {
+     const done = state.tasks.filter(t => t.status === 'concluido').length;
+-    content = `<header class="page-title"><div><div class="overline">Painel do projeto</div><h1>${esc(project.nome)}</h1><p>${esc(project.descricao || 'Organize as entregas e acompanhe o progresso em tempo real.')}</p></div><div class="title-actions"><button class="btn btn-secondary" data-action="edit-project">⚙ Editar projeto</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
++    content = `<header class="page-title"><div><div class="overline">Painel do projeto</div><h1>${esc(project.nome)}</h1><p>${esc(project.descricao || 'Organize as entregas e acompanhe o progresso em tempo real.')}</p></div><div class="title-actions"><button class="btn btn-secondary" data-action="show-overview">← Projetos</button><button class="btn btn-secondary" data-action="edit-project">⚙ Editar projeto</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
+       <section class="metrics" aria-label="Indicadores do projeto">
+         ${metric('PROGRESSO GERAL', `${Math.round(project.progresso)}%`, 'Média ponderada de todas as tarefas', '◈', true)}
+         ${metric('TOTAL DE TAREFAS', String(state.tasks.length), 'Demandas cadastradas', '▤')}
+@@ -164,10 +216,10 @@ function renderDashboard() {
+       </section>
+       <nav class="tabs" aria-label="Visualização do projeto"><button class="tab ${state.tab === 'kanban' ? 'active' : ''}" data-action="show-kanban">▦ Quadro Kanban</button><button class="tab ${state.tab === 'versoes' ? 'active' : ''}" data-action="show-versions">⑂ Versões</button></nav>
+       ${state.tab === 'kanban' ? renderBoard() : renderVersions()}
+-      <p class="foot-note">◇ Pendente/A fazer 0% • Em andamento 35% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
++      <p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
+   }
+-  root.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand">${brand}</div><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button class="side-link selected" data-action="show-kanban"><span class="side-icon">▦</span> Visão geral</button><div class="sidebar-title sidebar-label"><span>MEUS PROJETOS</span><button class="icon-btn" data-action="new-project" aria-label="Criar projeto">＋</button></div><div class="sidebar-project-list">${opts || '<p class="muted small" style="padding:0 12px">Crie o primeiro projeto.</p>'}</div><div class="sidebar-bottom"><button class="side-link" data-action="open-mfa">◇ Segurança <span class="badge ${state.user.mfa_ativado ? 'badge-green' : 'badge-gray'}" style="margin-left:auto">${state.user.mfa_ativado ? 'Ativo' : '2FA'}</span></button><div class="sidebar-user"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div class="user-identity"><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></div><button class="icon-btn" data-action="logout" title="Sair" aria-label="Sair da conta">⇥</button></div></div></aside>
+-    <main class="main"><div class="topbar"><div class="breadcrumb">Workspace &nbsp;/&nbsp; <strong>${esc(project?.nome || 'Projetos')}</strong></div><div class="top-right">◇ Ambiente seguro <span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span></div></div><nav class="mobile-projects" aria-label="Selecionar projeto">${mobileOpts}<button class="btn btn-secondary" data-action="new-project">＋</button><button class="btn btn-secondary" data-action="open-mfa">◇</button><button class="btn btn-secondary" data-action="logout">Sair</button></nav><div class="content">${content}</div></main></div>
++  root.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand">${brand}</div><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button class="side-link ${overview ? 'selected' : ''}" data-action="show-overview"><span class="side-icon">▦</span> Visão geral</button><div class="sidebar-title sidebar-label"><span>MEUS PROJETOS</span><button class="icon-btn" data-action="new-project" aria-label="Criar projeto">＋</button></div><div class="sidebar-project-list">${opts || '<p class="muted small" style="padding:0 12px">Crie o primeiro projeto.</p>'}</div><div class="sidebar-bottom"><button class="side-link" data-action="open-mfa">◇ Segurança <span class="badge ${state.user.mfa_ativado ? 'badge-green' : 'badge-gray'}" style="margin-left:auto">${state.user.mfa_ativado ? 'Ativo' : '2FA'}</span></button><div class="sidebar-user"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div class="user-identity"><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></div><button class="icon-btn" data-action="logout" title="Sair" aria-label="Sair da conta">⇥</button></div></div></aside>
++    <main class="main"><div class="topbar"><div class="breadcrumb">Workspace &nbsp;/&nbsp; <strong>${overview ? 'Visão geral' : esc(project.nome)}</strong></div><div class="top-right">◇ Ambiente seguro <span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span></div></div><nav class="mobile-projects" aria-label="Selecionar projeto"><button class="btn ${overview ? 'btn-primary' : 'btn-secondary'}" data-action="show-overview">▦ Visão geral</button>${mobileOpts}<button class="btn btn-secondary" data-action="new-project">＋</button><button class="btn btn-secondary" data-action="open-mfa">◇</button><button class="btn btn-secondary" data-action="logout">Sair</button></nav><div class="content">${content}</div></main></div>
+     ${state.modal ? renderModal() : ''}`;
+ }
+ function modalShell(title, subtitle, body) {
+@@ -249,7 +301,9 @@ async function loadProject() {
+ async function loadWorkspace() {
+   state.projects = await request('/api/v1/projetos');
+   if (!state.projects.some(p => p.id === state.projectId)) state.projectId=state.projects[0]?.id || '';
+-  await loadProject(); render();
++  if (state.view === 'project') await loadProject();
++  else { state.versions = []; state.tasks = []; }
++  render();
+ }
+ async function bootstrap() {
+   try { state.user = await request('/sessao/me'); await loadWorkspace(); }
+@@ -300,13 +354,14 @@ root.addEventListener('click', event => {
+   if (action === 'new-task') return openModal('task',null,button.dataset.status || 'a_fazer');
+   if (action === 'edit-task') return openModal('task',state.tasks.find(t=>t.id===button.dataset.id));
+   if (action === 'open-mfa') return openModal('mfa');
+-  if (action === 'show-kanban') { state.tab='kanban';render();return; }
+-  if (action === 'show-versions') { state.tab='versoes';render();return; }
++  if (action === 'show-overview') { state.view='overview'; state.modal=null; render(); return; }
++  if (action === 'show-kanban') { state.view='project';state.tab='kanban';render();return; }
++  if (action === 'show-versions') { state.view='project';state.tab='versoes';render();return; }
+   if (action === 'select-project') {
+-    state.projectId=button.dataset.id;state.filter='todas';state.tab='kanban';
++    state.projectId=button.dataset.id;state.view='project';state.filter='todas';state.tab='kanban';
+     execute(async()=>{await loadProject();render();});return;
+   }
+-  if (action === 'version-tasks') {state.filter=button.dataset.id;state.tab='kanban';render();return;}
++  if (action === 'version-tasks') {state.view='project';state.filter=button.dataset.id;state.tab='kanban';render();return;}
+   if (action === 'logout') return execute(async()=>{await request('/sessao/sair','POST');state.user=null;state.modal=null;state.authMode='login';render();});
+   if (action === 'generate-mfa') return execute(async()=>{
+     const data=await request('/api/v1/auth/mfa/gerar','POST');
+@@ -320,15 +375,19 @@ root.addEventListener('click', event => {
+     if (!id || !window.confirm(question)) return;
+     return execute(async()=>{
+       await request(`/api/v1/${kind}/${id}`,'DELETE');
+-      if (kind==='projetos') state.projectId='';
++      if (kind==='projetos') { state.projectId=''; state.view='overview'; }
+       if (kind==='versoes' && state.filter===id) state.filter='todas';
+       state.modal=null;await loadWorkspace();notify('Registro removido.',true);
+     });
+   }
+ });
++root.addEventListener('input', event => {
++  if (event.target.id === 'overview-search') { state.overviewQuery=event.target.value; atualizarBuscaOverview(); }
++});
+ root.addEventListener('change', event => {
+   const element=event.target;
+   if (element.id === 'filtro-versao') {state.filter=element.value;render();return;}
++  if (element.id === 'overview-sort') { state.overviewSort=element.value; atualizarBuscaOverview(); return; }
+   if (element.matches('#form-task select[name="status"]')) {
+     const field = element.form.querySelector('.completion-field');
+     if (field) field.hidden = element.value !== 'concluido';
+diff --git a/sql/005_quadro_quatro_etapas.sql b/sql/005_quadro_quatro_etapas.sql
+new file mode 100644
+index 0000000..f95f6a7
+--- /dev/null
++++ b/sql/005_quadro_quatro_etapas.sql
+@@ -0,0 +1,13 @@
++-- Aplicar UMA única vez somente no banco correto (idealmente pela migração 0005).
++-- Aguarde janela de manutenção se a tabela possuir muitas tarefas.
++BEGIN;
++UPDATE public.tarefas SET status = 'a_fazer' WHERE status = 'pendente';
++ALTER TYPE public.situacao_tarefa RENAME TO situacao_tarefa_antiga;
++CREATE TYPE public.situacao_tarefa AS ENUM ('a_fazer', 'em_andamento', 'em_revisao', 'concluido');
++ALTER TABLE public.tarefas ALTER COLUMN status DROP DEFAULT;
++ALTER TABLE public.tarefas ALTER COLUMN status TYPE public.situacao_tarefa USING status::text::public.situacao_tarefa;
++ALTER TABLE public.tarefas ALTER COLUMN status SET DEFAULT 'a_fazer'::public.situacao_tarefa;
++DROP TYPE public.situacao_tarefa_antiga;
++COMMENT ON TYPE public.situacao_tarefa IS 'Etapas do Kanban: a fazer, em andamento, em revisão e concluído';
++COMMIT;
++-- IMPORTANTE: não execute SQL e Alembic 0005 separadamente no mesmo banco.
+diff --git a/tests/test_progresso.py b/tests/test_progresso.py
+index bcc467a..d1be849 100644
+--- a/tests/test_progresso.py
++++ b/tests/test_progresso.py
+@@ -6,11 +6,15 @@ def test_progresso_vazio():
+     assert calcular_percentual([]) == 0
+ 
+ 
+-def test_progresso_ponderado():
++def test_progresso_inicia_na_etapa_a_fazer():
++    assert calcular_percentual([SituacaoTarefa.a_fazer]) == 10
++
++
++def test_progresso_ponderado_das_quatro_etapas():
+     assert calcular_percentual([
+-        SituacaoTarefa.pendente, SituacaoTarefa.a_fazer, SituacaoTarefa.em_andamento,
++        SituacaoTarefa.a_fazer, SituacaoTarefa.em_andamento,
+         SituacaoTarefa.em_revisao, SituacaoTarefa.concluido,
+-    ]) == 42
++    ]) == 56.25
+ 
+ 
+ def test_progresso_finalizado():
+diff --git a/tests/test_quatro_etapas_visao_geral.py b/tests/test_quatro_etapas_visao_geral.py
+new file mode 100644
+index 0000000..d6b1eb0
+--- /dev/null
++++ b/tests/test_quatro_etapas_visao_geral.py
+@@ -0,0 +1,80 @@
++"""Regressões da visão geral e dos pesos, sem credenciais ou conexão de banco."""
++from types import SimpleNamespace
++from uuid import uuid4
++
++import pytest
++from pydantic import ValidationError
++
++from app.models.tarefa import SituacaoTarefa
++from app.schemas.projeto import ProjetoSaida
++from app.schemas.tarefa import TarefaAtualizar, TarefaCriar, TarefaMover
++from app.services.progresso import calcular_percentual, resumo_projetos
++
++
++def test_quatro_estados_e_primeira_etapa_conta_progresso():
++    assert [x.value for x in SituacaoTarefa] == [
++        'a_fazer', 'em_andamento', 'em_revisao', 'concluido'
++    ]
++    assert calcular_percentual([SituacaoTarefa.a_fazer]) == 10.0
++    assert calcular_percentual([SituacaoTarefa.em_andamento]) == 40.0
++    assert calcular_percentual([SituacaoTarefa.em_revisao]) == 75.0
++    assert calcular_percentual([SituacaoTarefa.concluido]) == 100.0
++
++
++@pytest.mark.parametrize('schema,data', [
++    (TarefaCriar, {'projeto_id': uuid4(), 'titulo': 'Nova', 'status': 'pendente'}),
++    (TarefaAtualizar, {'status': 'pendente'}),
++    (TarefaMover, {'status': 'pendente', 'ordem': 0}),
++])
++def test_pendente_nao_e_mais_aceito(schema, data):
++    with pytest.raises(ValidationError):
++        schema(**data)
++
++
++def test_resumo_de_projetos_agrega_em_lote():
++    p1, p2 = uuid4(), uuid4()
++    fake = SimpleNamespace()
++    chamadas = []
++    resultados = [
++        [(p1, SituacaoTarefa.a_fazer, 2), (p1, SituacaoTarefa.concluido, 1),
++         (p2, SituacaoTarefa.em_revisao, 1)],
++        [(p1, 2), (p2, 1)],
++    ]
++    def execute(consulta):
++        chamadas.append(consulta)
++        return resultados[len(chamadas)-1]
++    fake.execute = execute
++    dados = resumo_projetos(fake, [p1, p2])
++    assert len(chamadas) == 2
++    assert dados[p1] == {'total_tarefas': 3, 'concluidas': 1, 'total_versoes': 2, 'progresso': 40.0}
++    assert dados[p2] == {'total_tarefas': 1, 'concluidas': 0, 'total_versoes': 1, 'progresso': 75.0}
++    assert resumo_projetos(fake, []) == {}
++    assert len(chamadas) == 2
++
++
++def test_projeto_saida_admite_indicadores():
++    names = set(ProjetoSaida.model_fields)
++    assert {'progresso', 'total_tarefas', 'concluidas', 'total_versoes'} <= names
++
++
++def test_frontend_tem_visao_geral_e_quatro_colunas():
++    from pathlib import Path
++    raiz = Path(__file__).resolve().parents[1]
++    js = (raiz / 'app/static/app.js').read_text()
++    css = (raiz / 'app/static/app.css').read_text()
++    assert "view: 'overview'" in js
++    assert 'function renderOverview()' in js
++    assert 'function renderOverviewCards()' in js
++    assert 'data-action="show-overview"' in js
++    assert 'id="overview-search"' in js
++    assert "{ id: 'pendente'" not in js
++    assert "{ id: 'a_fazer'" in js
++    assert 'repeat(4,minmax(235px,1fr))' in css
++    assert '.overview-grid' in css
++    assert 'data-cards-scroll=' in js
++
++
++def test_migracao_converte_antes_de_remover_enum():
++    from pathlib import Path
++    sql = (Path(__file__).resolve().parents[1] / 'sql/005_quadro_quatro_etapas.sql').read_text()
++    assert sql.index("SET status = 'a_fazer' WHERE status = 'pendente'") < sql.index('DROP TYPE public.situacao_tarefa_antiga')

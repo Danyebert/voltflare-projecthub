@@ -3,7 +3,6 @@
 
 const root = document.getElementById('app');
 const columns = [
-  { id: 'pendente', name: 'Pendente', color: '#95a4bb' },
   { id: 'a_fazer', name: 'A fazer', color: '#79a8fa' },
   { id: 'em_andamento', name: 'Em andamento', color: '#b39cff' },
   { id: 'em_revisao', name: 'Em revisão', color: '#f2c16e' },
@@ -26,7 +25,7 @@ const taskTypes = {
 const versionHues = [265, 171, 38, 338, 212, 94, 18, 190, 310, 237, 145, 8];
 const state = {
   user: null, authMode: 'login', projects: [], projectId: '', versions: [], tasks: [],
-  tab: 'kanban', filter: 'todas', modal: null, mfaQr: null, mfaSecret: '', busy: false,
+  view: 'overview', tab: 'kanban', filter: 'todas', overviewQuery: '', overviewSort: 'nome', modal: null, mfaQr: null, mfaSecret: '', busy: false,
 };
 
 function esc(value) {
@@ -118,7 +117,7 @@ function renderBoard() {
   const tasks = filteredTasks();
   const version = selectedVersion();
   const pct = version ? version.progresso : selectedProject()?.progresso ?? 0;
-  const counts = `<div class="summary"><span><b>${tasks.length}</b> tarefas no quadro</span><span><b>${tasks.filter(t => t.status === 'concluido').length}</b> concluídas</span><span>Progresso: <b>${esc(pct)}%</b></span></div>`;
+  const counts = `<div class="summary"><span><b>${tasks.length}</b> tarefas no quadro</span><span><b>${tasks.filter(t => t.status === 'concluido').length}</b> concluídas</span><span>${version ? 'Progresso da versão' : 'Progresso do projeto'}: <b>${esc(pct)}%</b></span></div>`;
   const filter = `<select class="filter" id="filtro-versao" aria-label="Filtrar tarefas por versão"><option value="todas" ${state.filter === 'todas' ? 'selected' : ''}>Todas as versões</option><option value="sem" ${state.filter === 'sem' ? 'selected' : ''}>Sem versão</option>${state.versions.map(v => `<option value="${esc(v.id)}" ${state.filter === v.id ? 'selected' : ''}>${esc(v.tag_versao)}</option>`).join('')}</select>`;
   const body = columns.map(col => {
     const items = tasks.filter(t => t.status === col.id).sort((a,b) => a.ordem - b.ordem);
@@ -148,14 +147,67 @@ function renderVersions() {
     return `<article class="version-row"><div class="version-icon version-color"${versionStyle(v.id)}>⑂</div><div class="version-name"><strong class="version-name-tag"${versionStyle(v.id)}>${esc(v.tag_versao)}</strong><small>${esc(date)}</small></div><span class="badge ${cls}">${esc(label)}</span><div class="version-progress"><div><span>Progresso</span><strong>${esc(v.progresso)}%</strong></div>${progressHtml(v.progresso)}</div><button class="icon-btn" data-action="edit-version" data-id="${esc(v.id)}" aria-label="Editar versão">✎</button><button class="btn btn-secondary" data-action="version-tasks" data-id="${esc(v.id)}">Ver tarefas →</button></article>`;
   }).join('') : '<div class="empty-column" style="padding:60px">Nenhuma versão cadastrada. Crie a primeira para organizar os lançamentos.</div>'}</section>`;
 }
+function normalizarBusca(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+}
+function projetosVisiveis() {
+  const query = normalizarBusca(state.overviewQuery.trim());
+  const matched = state.projects.filter(p => normalizarBusca(`${p.nome} ${p.descricao || ''}`).includes(query));
+  return matched.sort((a, b) => {
+    if (state.overviewSort === 'progresso') return Number(b.progresso) - Number(a.progresso) || a.nome.localeCompare(b.nome, 'pt-BR');
+    if (state.overviewSort === 'recentes') return new Date(b.criado_em) - new Date(a.criado_em);
+    return a.nome.localeCompare(b.nome, 'pt-BR');
+  });
+}
+function renderOverviewCards() {
+  const projects = projetosVisiveis();
+  if (!projects.length) return `<div class="overview-empty"><span class="big-icon">◇</span><strong>${state.projects.length ? 'Nenhum projeto encontrado' : 'Seu espaço de trabalho está pronto'}</strong><p>${state.projects.length ? 'Experimente outro termo de pesquisa.' : 'Comece criando um projeto para acompanhar suas entregas.'}</p>${state.projects.length ? '' : '<button class="btn btn-primary" data-action="new-project">＋ Criar primeiro projeto</button>'}</div>`;
+  return projects.map((p, i) => {
+    const pct = Math.max(0, Math.min(100, Number(p.progresso) || 0));
+    const tarefas = Number(p.total_tarefas) || 0;
+    const concluidas = Number(p.concluidas) || 0;
+    const versoes = Number(p.total_versoes) || 0;
+    return `<button type="button" class="overview-card" data-action="select-project" data-id="${esc(p.id)}" style="--project-hue:${[159,223,277,37,190,326][state.projects.findIndex(x => x.id === p.id) % 6]}" aria-label="Abrir projeto ${esc(p.nome)}, ${pct.toFixed(1).replace('.', ',')} por cento concluído">
+      <div class="overview-card-top"><span class="overview-avatar" aria-hidden="true">▦</span><span class="overview-open" aria-hidden="true">Abrir projeto ↗</span></div>
+      <strong class="overview-card-title">${esc(p.nome)}</strong><span class="overview-card-desc">${esc(p.descricao || 'Projeto sem descrição cadastrada.')}</span>
+      <div class="overview-card-progress"><span>Progresso geral</span><strong>${pct.toFixed(1).replace('.', ',')}%</strong></div>
+      ${progressHtml(pct)}
+      <div class="overview-card-stats"><span><b>${tarefas}</b> tarefas</span><span><b>${concluidas}</b> concluídas</span><span><b>${versoes}</b> versões</span></div>
+    </button>`;
+  }).join('');
+}
+function renderOverview() {
+  const qtd = state.projects.length;
+  const progresso = qtd ? state.projects.reduce((acc,p)=>acc + Number(p.progresso || 0),0)/qtd : 0;
+  const tarefas = state.projects.reduce((acc,p)=>acc + Number(p.total_tarefas || 0),0);
+  const concluidas = state.projects.reduce((acc,p)=>acc + Number(p.concluidas || 0),0);
+  return `<header class="page-title overview-header"><div><div class="overline">Visão geral · Workspace</div><h1>Todos os projetos</h1><p>Acompanhe o andamento de cada projeto e acesse rapidamente suas entregas.</p></div><div class="title-actions"><button class="btn btn-primary" data-action="new-project">＋ Novo projeto</button></div></header>
+    <section class="metrics overview-metrics" aria-label="Indicadores de todos os projetos">
+      ${metric('PROJETOS', String(qtd), 'Projetos no seu workspace', '▦')}
+      ${metric('PROGRESSO MÉDIO', `${progresso.toFixed(1)}%`, 'Média dos projetos', '◈', true)}
+      ${metric('TOTAL DE TAREFAS', String(tarefas), 'Demandas de todos os projetos', '▤')}
+      ${metric('CONCLUÍDAS', String(concluidas), 'Entregas registradas', '✓')}
+    </section>
+    <section class="overview-section" aria-label="Lista de projetos">
+      <div class="overview-toolbar"><div><h2>Seus projetos <span class="count" id="overview-count">${qtd}</span></h2><p>Selecione um projeto para visualizar seu quadro e suas versões.</p></div><div class="overview-controls"><label class="overview-search-wrap"><span class="sr-only">Buscar projetos</span><input id="overview-search" class="overview-search" type="search" value="${esc(state.overviewQuery)}" placeholder="Buscar projeto..." autocomplete="off" aria-label="Buscar projetos"></label><label><span class="sr-only">Ordenar projetos</span><select id="overview-sort" class="filter" aria-label="Ordenar projetos"><option value="nome" ${state.overviewSort === 'nome' ? 'selected' : ''}>Nome (A–Z)</option><option value="progresso" ${state.overviewSort === 'progresso' ? 'selected' : ''}>Maior progresso</option><option value="recentes" ${state.overviewSort === 'recentes' ? 'selected' : ''}>Mais recentes</option></select></label></div></div>
+      <div class="overview-grid" id="overview-grid">${renderOverviewCards()}</div>
+    </section><p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
+}
+function atualizarBuscaOverview() {
+  const grid = root.querySelector('#overview-grid');
+  if (grid) grid.innerHTML = renderOverviewCards();
+  const count = root.querySelector('#overview-count');
+  if (count) count.textContent = String(projetosVisiveis().length);
+}
 function renderDashboard() {
   const project = selectedProject();
-  const opts = state.projects.map((p,i) => `<button class="project-option ${state.projectId === p.id ? 'selected' : ''}" data-action="select-project" data-id="${esc(p.id)}"><span class="project-dot" style="background:${['#74e7c4','#8ea8ff','#dfa9ef','#e9c07a'][i%4]}"></span><span>${esc(p.nome)}</span><small>${Math.round(p.progresso)}%</small></button>`).join('');
-  const mobileOpts = state.projects.map(p => `<button class="btn ${state.projectId === p.id ? 'btn-primary' : 'btn-secondary'}" data-action="select-project" data-id="${esc(p.id)}">${esc(p.nome)}</button>`).join('');
-  let content = '<section class="welcome"><div class="big-icon">▦</div><div class="overline">Seu workspace está pronto</div><h1>Todo grande projeto começa aqui.</h1><p>Crie o primeiro projeto para organizar versões, tarefas e acompanhar seu progresso.</p><button class="btn btn-primary" data-action="new-project">＋ Criar primeiro projeto</button></section>';
-  if (project) {
+  const overview = state.view === 'overview' || !project;
+  const opts = state.projects.map((p,i) => `<button class="project-option ${!overview && state.projectId === p.id ? 'selected' : ''}" data-action="select-project" data-id="${esc(p.id)}"><span class="project-dot" style="background:${['#74e7c4','#8ea8ff','#dfa9ef','#e9c07a'][i%4]}"></span><span>${esc(p.nome)}</span><small>${Math.round(p.progresso)}%</small></button>`).join('');
+  const mobileOpts = state.projects.map(p => `<button class="btn ${!overview && state.projectId === p.id ? 'btn-primary' : 'btn-secondary'}" data-action="select-project" data-id="${esc(p.id)}">${esc(p.nome)}</button>`).join('');
+  let content = renderOverview();
+  if (!overview) {
     const done = state.tasks.filter(t => t.status === 'concluido').length;
-    content = `<header class="page-title"><div><div class="overline">Painel do projeto</div><h1>${esc(project.nome)}</h1><p>${esc(project.descricao || 'Organize as entregas e acompanhe o progresso em tempo real.')}</p></div><div class="title-actions"><button class="btn btn-secondary" data-action="edit-project">⚙ Editar projeto</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
+    content = `<header class="page-title"><div><div class="overline">Painel do projeto</div><h1>${esc(project.nome)}</h1><p>${esc(project.descricao || 'Organize as entregas e acompanhe o progresso em tempo real.')}</p></div><div class="title-actions"><button class="btn btn-secondary" data-action="show-overview">← Projetos</button><button class="btn btn-secondary" data-action="edit-project">⚙ Editar projeto</button><button class="btn btn-primary" data-action="new-task">＋ Nova tarefa</button></div></header>
       <section class="metrics" aria-label="Indicadores do projeto">
         ${metric('PROGRESSO GERAL', `${Math.round(project.progresso)}%`, 'Média ponderada de todas as tarefas', '◈', true)}
         ${metric('TOTAL DE TAREFAS', String(state.tasks.length), 'Demandas cadastradas', '▤')}
@@ -164,10 +216,10 @@ function renderDashboard() {
       </section>
       <nav class="tabs" aria-label="Visualização do projeto"><button class="tab ${state.tab === 'kanban' ? 'active' : ''}" data-action="show-kanban">▦ Quadro Kanban</button><button class="tab ${state.tab === 'versoes' ? 'active' : ''}" data-action="show-versions">⑂ Versões</button></nav>
       ${state.tab === 'kanban' ? renderBoard() : renderVersions()}
-      <p class="foot-note">◇ Pendente/A fazer 0% • Em andamento 35% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
+      <p class="foot-note">◇ A fazer 10% • Em andamento 40% • Em revisão 75% • Concluído 100%. Progresso calculado automaticamente pela API.</p>`;
   }
-  root.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand">${brand}</div><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button class="side-link selected" data-action="show-kanban"><span class="side-icon">▦</span> Visão geral</button><div class="sidebar-title sidebar-label"><span>MEUS PROJETOS</span><button class="icon-btn" data-action="new-project" aria-label="Criar projeto">＋</button></div><div class="sidebar-project-list">${opts || '<p class="muted small" style="padding:0 12px">Crie o primeiro projeto.</p>'}</div><div class="sidebar-bottom"><button class="side-link" data-action="open-mfa">◇ Segurança <span class="badge ${state.user.mfa_ativado ? 'badge-green' : 'badge-gray'}" style="margin-left:auto">${state.user.mfa_ativado ? 'Ativo' : '2FA'}</span></button><div class="sidebar-user"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div class="user-identity"><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></div><button class="icon-btn" data-action="logout" title="Sair" aria-label="Sair da conta">⇥</button></div></div></aside>
-    <main class="main"><div class="topbar"><div class="breadcrumb">Workspace &nbsp;/&nbsp; <strong>${esc(project?.nome || 'Projetos')}</strong></div><div class="top-right">◇ Ambiente seguro <span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span></div></div><nav class="mobile-projects" aria-label="Selecionar projeto">${mobileOpts}<button class="btn btn-secondary" data-action="new-project">＋</button><button class="btn btn-secondary" data-action="open-mfa">◇</button><button class="btn btn-secondary" data-action="logout">Sair</button></nav><div class="content">${content}</div></main></div>
+  root.innerHTML = `<div class="shell"><aside class="sidebar"><div class="brand">${brand}</div><div class="sidebar-label">ESPAÇO DE TRABALHO</div><button class="side-link ${overview ? 'selected' : ''}" data-action="show-overview"><span class="side-icon">▦</span> Visão geral</button><div class="sidebar-title sidebar-label"><span>MEUS PROJETOS</span><button class="icon-btn" data-action="new-project" aria-label="Criar projeto">＋</button></div><div class="sidebar-project-list">${opts || '<p class="muted small" style="padding:0 12px">Crie o primeiro projeto.</p>'}</div><div class="sidebar-bottom"><button class="side-link" data-action="open-mfa">◇ Segurança <span class="badge ${state.user.mfa_ativado ? 'badge-green' : 'badge-gray'}" style="margin-left:auto">${state.user.mfa_ativado ? 'Ativo' : '2FA'}</span></button><div class="sidebar-user"><span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span><div class="user-identity"><strong>${esc(state.user.nome)}</strong><small>${esc(state.user.email)}</small></div><button class="icon-btn" data-action="logout" title="Sair" aria-label="Sair da conta">⇥</button></div></div></aside>
+    <main class="main"><div class="topbar"><div class="breadcrumb">Workspace &nbsp;/&nbsp; <strong>${overview ? 'Visão geral' : esc(project.nome)}</strong></div><div class="top-right">◇ Ambiente seguro <span class="avatar">${esc(state.user.nome.slice(0,1).toUpperCase())}</span></div></div><nav class="mobile-projects" aria-label="Selecionar projeto"><button class="btn ${overview ? 'btn-primary' : 'btn-secondary'}" data-action="show-overview">▦ Visão geral</button>${mobileOpts}<button class="btn btn-secondary" data-action="new-project">＋</button><button class="btn btn-secondary" data-action="open-mfa">◇</button><button class="btn btn-secondary" data-action="logout">Sair</button></nav><div class="content">${content}</div></main></div>
     ${state.modal ? renderModal() : ''}`;
 }
 function modalShell(title, subtitle, body) {
@@ -249,7 +301,9 @@ async function loadProject() {
 async function loadWorkspace() {
   state.projects = await request('/api/v1/projetos');
   if (!state.projects.some(p => p.id === state.projectId)) state.projectId=state.projects[0]?.id || '';
-  await loadProject(); render();
+  if (state.view === 'project') await loadProject();
+  else { state.versions = []; state.tasks = []; }
+  render();
 }
 async function bootstrap() {
   try { state.user = await request('/sessao/me'); await loadWorkspace(); }
@@ -300,13 +354,14 @@ root.addEventListener('click', event => {
   if (action === 'new-task') return openModal('task',null,button.dataset.status || 'a_fazer');
   if (action === 'edit-task') return openModal('task',state.tasks.find(t=>t.id===button.dataset.id));
   if (action === 'open-mfa') return openModal('mfa');
-  if (action === 'show-kanban') { state.tab='kanban';render();return; }
-  if (action === 'show-versions') { state.tab='versoes';render();return; }
+  if (action === 'show-overview') { state.view='overview'; state.modal=null; render(); return; }
+  if (action === 'show-kanban') { state.view='project';state.tab='kanban';render();return; }
+  if (action === 'show-versions') { state.view='project';state.tab='versoes';render();return; }
   if (action === 'select-project') {
-    state.projectId=button.dataset.id;state.filter='todas';state.tab='kanban';
+    state.projectId=button.dataset.id;state.view='project';state.filter='todas';state.tab='kanban';
     execute(async()=>{await loadProject();render();});return;
   }
-  if (action === 'version-tasks') {state.filter=button.dataset.id;state.tab='kanban';render();return;}
+  if (action === 'version-tasks') {state.view='project';state.filter=button.dataset.id;state.tab='kanban';render();return;}
   if (action === 'logout') return execute(async()=>{await request('/sessao/sair','POST');state.user=null;state.modal=null;state.authMode='login';render();});
   if (action === 'generate-mfa') return execute(async()=>{
     const data=await request('/api/v1/auth/mfa/gerar','POST');
@@ -320,15 +375,19 @@ root.addEventListener('click', event => {
     if (!id || !window.confirm(question)) return;
     return execute(async()=>{
       await request(`/api/v1/${kind}/${id}`,'DELETE');
-      if (kind==='projetos') state.projectId='';
+      if (kind==='projetos') { state.projectId=''; state.view='overview'; }
       if (kind==='versoes' && state.filter===id) state.filter='todas';
       state.modal=null;await loadWorkspace();notify('Registro removido.',true);
     });
   }
 });
+root.addEventListener('input', event => {
+  if (event.target.id === 'overview-search') { state.overviewQuery=event.target.value; atualizarBuscaOverview(); }
+});
 root.addEventListener('change', event => {
   const element=event.target;
   if (element.id === 'filtro-versao') {state.filter=element.value;render();return;}
+  if (element.id === 'overview-sort') { state.overviewSort=element.value; atualizarBuscaOverview(); return; }
   if (element.matches('#form-task select[name="status"]')) {
     const field = element.form.querySelector('.completion-field');
     if (field) field.hidden = element.value !== 'concluido';
