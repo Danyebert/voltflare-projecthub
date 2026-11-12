@@ -135,7 +135,8 @@ function renderBoard() {
         <div class="task-foot"><span class="tag ${t.versao_id ? 'version-tag' : 'version-none'}"${versionStyle(t.versao_id)}>${esc(tag)}</span><select data-move-task="${esc(t.id)}" aria-label="Mover ${esc(t.titulo)} para outra coluna" title="Mudar coluna">${columns.map(c => `<option value="${c.id}" ${c.id === t.status ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div>
       </article>`;
     }).join('');
-    return `<section class="column" data-drop-status="${col.id}"><div class="column-head"><span class="status-dot" style="--dot:${col.color}"></span>${col.name}<span class="count">${items.length}</span><button class="icon-btn" data-action="new-task" data-status="${col.id}" aria-label="Nova tarefa">＋</button></div><div class="cards"><div class="drop-guide" aria-hidden="true">↓ Solte aqui para mover para ${col.name}</div>${cards || '<div class="empty-column">Solte uma tarefa aqui<br>ou crie uma nova.</div>'}<button class="add-card" data-action="new-task" data-status="${col.id}">＋ Adicionar tarefa</button></div></section>`;
+    const restantes = Math.max(0, items.length - 3);
+    return `<section class="column" data-drop-status="${col.id}"><div class="column-head"><span class="status-dot" style="--dot:${col.color}"></span>${col.name}<span class="count">${items.length}</span><button class="icon-btn" data-action="new-task" data-status="${col.id}" aria-label="Nova tarefa">＋</button></div><div class="cards" data-cards-scroll="${col.id}" data-scroll-key="${esc(`${state.projectId}|${state.filter}|${col.id}`)}" role="region" tabindex="0" aria-label="Tarefas de ${col.name}; utilize a rolagem para acessar as demais"><div class="drop-guide" aria-hidden="true">↓ Solte aqui para mover para ${col.name}</div>${cards || '<div class="empty-column">Solte uma tarefa aqui<br>ou crie uma nova.</div>'}</div><div class="column-footer">${restantes ? `<span class="scroll-count">↕ Role para ver mais ${restantes} ${restantes === 1 ? 'tarefa' : 'tarefas'}</span>` : ''}<button class="add-card" data-action="new-task" data-status="${col.id}">＋ Adicionar tarefa</button></div></section>`;
   }).join('');
   return `<div class="toolbar"><div><h2>Suas demandas</h2><p>Arraste os cards ou altere a coluna pelo seletor da tarefa.</p></div>${filter}</div>${counts}<div class="board-scroll"><div class="board">${body}</div></div>`;
 }
@@ -201,7 +202,39 @@ function renderModal() {
   }
   return '';
 }
-function render() { if (state.user) renderDashboard(); else renderAuth(); }
+// Preserva a posição de cada coluna mesmo após edição ou atualização de tarefas.
+const posicoesRolagem = new Map();
+function salvarPosicoesRolagem() {
+  root.querySelectorAll('[data-cards-scroll]').forEach(lista => {
+    posicoesRolagem.set(lista.dataset.scrollKey, lista.scrollTop);
+  });
+}
+function ajustarRolagemKanban() {
+  root.querySelectorAll('[data-cards-scroll]').forEach(lista => {
+    const cards = [...lista.querySelectorAll(':scope > .task')];
+    lista.style.removeProperty('max-height');
+    // A barra aparece apenas quando há uma quarta tarefa na coluna.
+    lista.classList.toggle('has-scroll', cards.length > 3);
+    if (cards.length <= 3) return;
+    const estilos = window.getComputedStyle(lista);
+    const gap = parseFloat(estilos.rowGap) || 0;
+    const padding = (parseFloat(estilos.paddingTop) || 0) + (parseFloat(estilos.paddingBottom) || 0);
+    const tresCards = cards.slice(0, 3).reduce((soma, card) => soma + card.getBoundingClientRect().height, 0);
+    // A altura acompanha o conteúdo real, mas não cresce indefinidamente.
+    lista.style.maxHeight = `${Math.ceil(Math.min(tresCards + 2 * gap + padding, 720))}px`;
+    lista.classList.add('has-scroll');
+    lista.scrollTop = posicoesRolagem.get(lista.dataset.scrollKey) || 0;
+  });
+}
+function render() {
+  salvarPosicoesRolagem();
+  if (state.user) { renderDashboard(); ajustarRolagemKanban(); }
+  else renderAuth();
+}
+window.addEventListener('resize', () => {
+  salvarPosicoesRolagem();
+  ajustarRolagemKanban();
+});
 
 async function loadProject() {
   if (!state.projectId) { state.versions=[]; state.tasks=[]; return; }
@@ -389,6 +422,15 @@ root.addEventListener('dragover',event=>{
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   column.classList.add('is-drop-target');
+  // Rolagem assistida ao arrastar um card para a borda superior/inferior.
+  const lista = column.querySelector('.cards.has-scroll');
+  if (lista) {
+    const area = lista.getBoundingClientRect();
+    if (event.clientY >= area.top && event.clientY <= area.bottom) {
+      if (event.clientY < area.top + 35) lista.scrollTop -= 15;
+      else if (event.clientY > area.bottom - 35) lista.scrollTop += 15;
+    }
+  }
 });
 root.addEventListener('drop',event=>{
   const column=event.target.closest('[data-drop-status]');

@@ -32,6 +32,17 @@
 .task-foot{min-width:0;flex-wrap:wrap}
 .task-foot>.tag{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
 .task-foot>select{min-width:0;max-width:100%;flex:0 1 115px}
+/* Cada coluna rola independentemente, com até três cards visíveis. */
+.board>.column{display:flex;flex-direction:column;align-self:start}
+.column>.cards{min-height:0;max-height:none;overflow-x:hidden;overflow-y:hidden;overscroll-behavior-y:contain}
+.column>.cards.has-scroll{overflow-y:scroll;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#597b9d #142137}
+.column>.cards.has-scroll::-webkit-scrollbar{width:8px}
+.column>.cards.has-scroll::-webkit-scrollbar-track{background:#142137;border-radius:8px}
+.column>.cards.has-scroll::-webkit-scrollbar-thumb{background:#597b9d;border-radius:8px;border:2px solid #142137}
+.column>.cards.has-scroll::-webkit-scrollbar-thumb:hover{background:var(--mint)}
+.column-footer{margin-top:auto;min-width:0;padding:4px 12px 12px;display:grid;gap:2px}
+.column-footer .add-card{width:100%;min-width:0;padding:9px 7px}
+.scroll-count{font-size:10px;color:#a1b6d1;padding:4px 7px}
 /* Cores exclusivas por versão, atribuídas no JS e repetidas em toda a interface. */
 .version-tag{background:hsl(var(--version-hue) 37% 25%);border:1px solid hsl(var(--version-hue) 42% 42%);color:hsl(var(--version-hue) 95% 87%)}
 .version-none{background:#2c394f;border:1px solid #415068;color:#c7d2e1}
